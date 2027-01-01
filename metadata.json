@@ -1,0 +1,8 @@
+{
+  "name": "Linkin1 Pro",
+  "description": "منصة SaaS عالمية متقدمة لإنشاء صفحات الروابط الذكية وبطاقات الأعمال الرقمية للشركات وصناع المحتوى بتصاميم فاخرة ودعم PWA وMobile-First.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,1180 @@
+{
+  "entities": {
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global SaaS platform configuration, trial duration, and public plan catalog managed exclusively by Master Admin.",
+      "type": "object",
+      "properties": {
+        "siteName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Brand display name for the platform"
+        },
+        "trialDays": {
+          "type": "integer",
+          "description": "Default free trial duration in days"
+        },
+        "announcement": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional platform-wide banner notice"
+        },
+        "plans": {
+          "type": "array",
+          "description": "Bounded catalog of SaaS pricing plans (max 6 items)"
+        },
+        "enableServicesGlobal": {
+          "type": "boolean",
+          "description": "Global switch controlling whether the Services & Products section is displayed on public pages"
+        },
+        "serviceLimits": {
+          "type": "object",
+          "description": "Maximum allowed services per subscription plan (trial, starter, pro, enterprise; each 0..30)"
+        },
+        "planFeatureFlags": {
+          "type": "object",
+          "description": "Per-plan module and feature toggles (customerInbox, nfcStudio, qrStudio, analytics, customDomain, hideBranding, nicheWidgets)"
+        },
+        "tryExchangeRate": {
+          "type": "number",
+          "description": "Automatic USD to TRY exchange rate managed by Master Admin (1 USD = X TRY)"
+        },
+        "cloudinaryCloudName": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Public Cloudinary cloud name for organized sub-folder image uploads"
+        },
+        "cloudinaryUploadPreset": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Unsigned Cloudinary upload preset configured for the sub-platform"
+        },
+        "cloudinaryBaseFolder": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\/-]*$",
+          "description": "Root Cloudinary folder under which each tenant receives isolated sub-folders"
+        },
+        "brandLogoUrl": {
+          "type": "string",
+          "maxLength": 70000,
+          "description": "Official brand logo uploaded from Master Admin settings (HTTPS URL or compressed image data URI)"
+        },
+        "brandIconUrl": {
+          "type": "string",
+          "maxLength": 45000,
+          "description": "Official brand square icon / favicon uploaded from Master Admin settings (HTTPS URL or compressed image data URI)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last settings update"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Master Admin email that performed the update"
+        }
+      },
+      "required": [
+        "siteName",
+        "trialDays",
+        "announcement",
+        "plans",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Private multi-tenant subscription record isolated by ownerUid. Billing fields are immutable to non-Master users.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable Firebase Auth UID of the tenant owner"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Verified owner email address (private PII)"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Unique public bio slug linked to public_profiles/{slug}"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Tenant business or personal display name"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["trial", "starter", "pro", "enterprise"],
+          "description": "Active subscription tier (Master Admin controlled)"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["trial", "active", "suspended", "expired"],
+          "description": "Account lifecycle status (Master Admin controlled)"
+        },
+        "isVerified": {
+          "type": "boolean",
+          "description": "Verified badge granted by Master Admin"
+        },
+        "trialStartedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when trial began"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when current trial or subscription expires"
+        },
+        "billingNotes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Internal billing notes visible to owner/master"
+        },
+        "viewsCount": {
+          "type": "integer",
+          "description": "Aggregate page views counter"
+        },
+        "clicksCount": {
+          "type": "integer",
+          "description": "Aggregate link clicks counter"
+        },
+        "customDomain": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional custom hostname bound exclusively by Master Admin"
+        },
+        "customDomainStatus": {
+          "type": "string",
+          "enum": ["none", "pending", "active"],
+          "description": "Custom domain DNS activation status (Master Admin controlled)"
+        },
+        "featureOverrides": {
+          "type": "object",
+          "description": "Optional per-tenant feature flag overrides managed exclusively by Master Admin"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last modification timestamp"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "ownerEmail",
+        "slug",
+        "displayName",
+        "plan",
+        "status",
+        "isVerified",
+        "trialStartedAt",
+        "expiresAt",
+        "billingNotes",
+        "viewsCount",
+        "clicksCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public bio page document keyed by unique slug. Contains zero private subscription PII.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable reference to parent tenants/{tenantId}"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable owner Firebase Auth UID"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Immutable public bio slug matching document ID"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "themeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "layoutStyle": {
+          "type": "string",
+          "enum": [
+            "classic_list",
+            "bento_grid",
+            "glass_cards",
+            "neon_glow",
+            "minimal_clean",
+            "arch_hero",
+            "masonry_gallery",
+            "full_cover_hero",
+            "serif_editorial",
+            "carousel_hero",
+            "retro_neon"
+          ]
+        },
+        "businessActivity": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "templateId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Selected niche template identifier"
+        },
+        "isVerified": {
+          "type": "boolean"
+        },
+        "contactPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "contactEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "contactWhatsapp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "contactAddress": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "contactCompany": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "contactJobTitle": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "contactWebsite": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "enableVCard": {
+          "type": "boolean"
+        },
+        "enableWebShare": {
+          "type": "boolean"
+        },
+        "showServices": {
+          "type": "boolean",
+          "description": "Whether the Services & Products catalog is shown on the public bio page"
+        },
+        "enableBooking": {
+          "type": "boolean",
+          "description": "Whether booking options are enabled on the public bio page"
+        },
+        "fontFamily": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Selected typography family for the public bio page"
+        },
+        "nfcMode": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Default action triggered when scanning the paired physical NFC card"
+        },
+        "nfcCardStyle": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Selected physical NFC card finish preset"
+        },
+        "hideBranding": {
+          "type": "boolean",
+          "description": "Whether paid plans hide the company branding footer"
+        },
+        "customDomain": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional bound custom domain mirrored from tenant"
+        },
+        "customDomainStatus": {
+          "type": "string",
+          "enum": ["none", "pending", "active"],
+          "description": "Custom domain DNS activation status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "ownerUid",
+        "slug",
+        "displayName",
+        "tagline",
+        "bio",
+        "avatarUrl",
+        "coverUrl",
+        "themeId",
+        "accentColor",
+        "layoutStyle",
+        "businessActivity",
+        "isVerified",
+        "contactPhone",
+        "contactEmail",
+        "contactWhatsapp",
+        "contactAddress",
+        "contactCompany",
+        "contactJobTitle",
+        "contactWebsite",
+        "enableVCard",
+        "enableWebShare",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BioLink": {
+      "title": "BioLink",
+      "description": "Smart link item belonging to public_profiles/{slug}/links.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "platformKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "iconName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "badge": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "order": {
+          "type": "integer"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "isPinned": {
+          "type": "boolean"
+        },
+        "clicks": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "url",
+        "platformKey",
+        "iconName",
+        "color",
+        "badge",
+        "order",
+        "isActive",
+        "isPinned",
+        "clicks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BioService": {
+      "title": "BioService",
+      "description": "Service or product offering belonging to public_profiles/{slug}/services.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "priceLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "actionUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "actionLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "order": {
+          "type": "integer"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "priceLabel",
+        "actionUrl",
+        "actionLabel",
+        "order",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProfileStats": {
+      "title": "ProfileStats",
+      "description": "Live public bio view and click analytics counter singleton under public_profiles/{slug}/stats/summary.",
+      "type": "object",
+      "properties": {
+        "viewsCount": {
+          "type": "integer",
+          "description": "Total recorded public bio visits (strictly +1 atomic increments)"
+        },
+        "clicksCount": {
+          "type": "integer",
+          "description": "Total recorded outbound link clicks (strictly +1 atomic increments)"
+        },
+        "inquiriesCount": {
+          "type": "integer",
+          "description": "Total recorded customer messages/orders/reviews (strictly +1 atomic increments)"
+        },
+        "vcardCount": {
+          "type": "integer",
+          "description": "Total recorded vCard contact downloads (strictly +1 atomic increments)"
+        },
+        "nfcTapsCount": {
+          "type": "integer",
+          "description": "Total recorded NFC card tap arrivals (strictly +1 atomic increments)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "viewsCount",
+        "clicksCount",
+        "updatedAt"
+      ]
+    },
+    "ProfileMedia": {
+      "title": "ProfileMedia",
+      "description": "Strictly bounded, client-compressed avatar and cover image assets under public_profiles/{slug}/media/assets.",
+      "type": "object",
+      "properties": {
+        "avatarData": {
+          "type": "string",
+          "maxLength": 70000,
+          "description": "Compressed JPEG/PNG/WebP base64 data URI for profile avatar"
+        },
+        "coverData": {
+          "type": "string",
+          "maxLength": 140000,
+          "description": "Compressed JPEG/PNG/WebP base64 data URI for profile cover"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "avatarData",
+        "coverData",
+        "updatedAt"
+      ]
+    },
+    "RenewalRequest": {
+      "title": "RenewalRequest",
+      "description": "In-platform subscription upgrade or renewal request submitted by a tenant and reviewed by Master Admin.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "requestedPlan": {
+          "type": "string",
+          "enum": ["starter", "pro", "enterprise"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["alaa_reklam_store", "master_direct"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "requestStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "ownerUid",
+        "ownerEmail",
+        "slug",
+        "requestedPlan",
+        "paymentMethod",
+        "note",
+        "requestStatus",
+        "adminReply",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable Master Admin audit trail recording billing, status, and platform setting updates.",
+      "type": "object",
+      "properties": {
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "targetTenantId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "targetSlug": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "enum": ["billing", "security", "moderation", "system"]
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "actorUid",
+        "actorEmail",
+        "action",
+        "targetTenantId",
+        "targetSlug",
+        "category",
+        "details",
+        "createdAt"
+      ]
+    },
+    "PlatformTemplate": {
+      "title": "PlatformTemplate",
+      "description": "Dynamic niche template definition published to the gallery and managed exclusively by Master Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 48, "pattern": "^[a-z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["business", "creative", "lifestyle", "events_faith", "tech"] },
+        "isPublished": { "type": "boolean" },
+        "order": { "type": "integer" },
+        "isFree": { "type": "boolean" },
+        "titleAr": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "titleEn": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "badgeAr": { "type": "string", "maxLength": 60 },
+        "badgeEn": { "type": "string", "maxLength": 60 },
+        "descriptionAr": { "type": "string", "maxLength": 400 },
+        "descriptionEn": { "type": "string", "maxLength": 400 },
+        "icon": { "type": "string", "maxLength": 40 },
+        "accentColor": { "type": "string", "maxLength": 24 },
+        "themeId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "layoutStyle": {
+          "type": "string",
+          "enum": [
+            "classic_list",
+            "bento_grid",
+            "glass_cards",
+            "neon_glow",
+            "minimal_clean",
+            "arch_hero",
+            "masonry_gallery",
+            "full_cover_hero",
+            "serif_editorial",
+            "carousel_hero",
+            "retro_neon"
+          ]
+        },
+        "sampleName": { "type": "string", "maxLength": 80 },
+        "sampleTagline": { "type": "string", "maxLength": 140 },
+        "sampleBio": { "type": "string", "maxLength": 500 },
+        "sampleAvatar": { "type": "string", "maxLength": 600 },
+        "sampleCover": { "type": "string", "maxLength": 600 },
+        "specialBadge": { "type": "string", "maxLength": 80 },
+        "quickActions": { "type": "array" },
+        "sampleLinks": { "type": "array" },
+        "stats": { "type": "array" },
+        "featuredItems": { "type": "array" },
+        "meta": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "category",
+        "isPublished",
+        "order",
+        "isFree",
+        "titleAr",
+        "titleEn",
+        "badgeAr",
+        "badgeEn",
+        "descriptionAr",
+        "descriptionEn",
+        "icon",
+        "accentColor",
+        "themeId",
+        "layoutStyle",
+        "sampleName",
+        "sampleTagline",
+        "sampleBio",
+        "sampleAvatar",
+        "sampleCover",
+        "specialBadge",
+        "quickActions",
+        "sampleLinks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProfileInquiry": {
+      "title": "ProfileInquiry",
+      "description": "Customer message, order request, or review submitted on a public bio page and readable only by that tenant owner or Master Admin.",
+      "type": "object",
+      "properties": {
+        "inquiryType": {
+          "type": "string",
+          "enum": ["message", "order", "review"]
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "senderContact": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 800
+        },
+        "rating": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "read", "replied", "archived"]
+        },
+        "ownerNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "inquiryType",
+        "senderName",
+        "senderContact",
+        "message",
+        "rating",
+        "status",
+        "ownerNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomDomainMapping": {
+      "title": "CustomDomainMapping",
+      "description": "Hostname to public bio slug lookup record managed exclusively by Master Admin.",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "pattern": "^[a-z0-9][a-z0-9.-]*\\.[a-z]{2,}$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "domain",
+        "slug",
+        "tenantId",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NfcCard": {
+      "title": "NfcCard",
+      "description": "Pre-printed or batch-provisioned physical NFC card record supporting Tap-to-Activate claiming without exposing PII.",
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "batchLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isActivated": {
+          "type": "boolean"
+        },
+        "linkedSlug": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "tenantId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "activatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "cardId",
+        "batchLabel",
+        "isActivated",
+        "linkedSlug",
+        "ownerUid",
+        "tenantId",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Private billing and print invoice record for subscriptions, NFC batches, and custom domains managed by Master Admin.",
+      "type": "object",
+      "properties": {
+        "invoiceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "invoiceType": {
+          "type": "string",
+          "enum": ["subscription", "nfc_batch", "custom_domain", "other"]
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["trial", "starter", "pro", "enterprise", "custom"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10
+        },
+        "status": {
+          "type": "string",
+          "enum": ["paid", "pending", "cancelled"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["alaa_reklam_store", "master_direct", "cash", "bank_transfer"]
+        },
+        "referenceNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "paidAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "invoiceId",
+        "tenantId",
+        "ownerUid",
+        "ownerEmail",
+        "slug",
+        "displayName",
+        "invoiceType",
+        "plan",
+        "amount",
+        "currency",
+        "status",
+        "paymentMethod",
+        "referenceNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProfileDailyAnalytics": {
+      "title": "ProfileDailyAnalytics",
+      "description": "Daily visitor, click, vCard, and NFC time-series bucket under public_profiles/{slug}/analytics_daily/{dateKey}.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "pattern": "^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "views": { "type": "integer", "minimum": 0 },
+        "clicks": { "type": "integer", "minimum": 0 },
+        "vcard": { "type": "integer", "minimum": 0 },
+        "nfc": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "views", "clicks", "vcard", "nfc", "updatedAt"]
+    },
+    "ProfileTrafficSourceAnalytics": {
+      "title": "ProfileTrafficSourceAnalytics",
+      "description": "Traffic source counter under public_profiles/{slug}/analytics_sources/{sourceKey}.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "enum": [
+            "direct", "instagram", "whatsapp", "tiktok", "facebook", "youtube",
+            "snapchat", "twitter", "linkedin", "telegram", "google", "qr", "nfc", "other"
+          ]
+        },
+        "views": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "views", "updatedAt"]
+    },
+    "ProfileCountryAnalytics": {
+      "title": "ProfileCountryAnalytics",
+      "description": "Geographic visitor country counter under public_profiles/{slug}/analytics_countries/{countryCode}.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^([A-Z]{2}|OTHER)$"
+        },
+        "views": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "views", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/platform_templates/{templateId}": {
+      "schema": {
+        "$ref": "#/entities/PlatformTemplate"
+      },
+      "description": "Published niche templates publicly readable; full CRUD restricted exclusively to Master Admin."
+    },
+    "/platform_settings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/PlatformSettings"
+      },
+      "description": "Publicly readable (get-only) global platform settings and plan catalog; writable exclusively by Master Admin."
+    },
+    "/tenants/{tenantId}": {
+      "schema": {
+        "$ref": "#/entities/Tenant"
+      },
+      "description": "Private tenant subscription records isolated by ownerUid; billing and custom domain fields are strictly protected from tenant updates."
+    },
+    "/custom_domains/{domain}": {
+      "schema": {
+        "$ref": "#/entities/CustomDomainMapping"
+      },
+      "description": "Hostname to slug mapping readable via get for routing custom domains; full CRUD restricted exclusively to Master Admin."
+    },
+    "/public_profiles/{slug}": {
+      "schema": {
+        "$ref": "#/entities/PublicProfile"
+      },
+      "description": "Public bio profiles keyed by unique slug; readable by visitors via get only while linked tenant subscription is active and unexpired."
+    },
+    "/public_profiles/{slug}/links/{linkId}": {
+      "schema": {
+        "$ref": "#/entities/BioLink"
+      },
+      "description": "Tenant smart links subcollection gated by parent public profile and active tenant subscription."
+    },
+    "/public_profiles/{slug}/services/{serviceId}": {
+      "schema": {
+        "$ref": "#/entities/BioService"
+      },
+      "description": "Tenant services subcollection gated by parent public profile and active tenant subscription."
+    },
+    "/public_profiles/{slug}/inquiries/{inquiryId}": {
+      "schema": {
+        "$ref": "#/entities/ProfileInquiry"
+      },
+      "description": "Customer inquiries, orders, and reviews submitted on active public pages; readable only by profile owner or Master Admin."
+    },
+    "/public_profiles/{slug}/stats/{statId}": {
+      "schema": {
+        "$ref": "#/entities/ProfileStats"
+      },
+      "description": "Live public bio view, link click, and inquiry counters (summary doc) with strict +1 atomic increment rules."
+    },
+    "/public_profiles/{slug}/analytics_daily/{dateKey}": {
+      "schema": {
+        "$ref": "#/entities/ProfileDailyAnalytics"
+      },
+      "description": "Daily views, clicks, vCard, and NFC counters readable only by profile owner or Master Admin with strict +1 visitor writes."
+    },
+    "/public_profiles/{slug}/analytics_sources/{sourceKey}": {
+      "schema": {
+        "$ref": "#/entities/ProfileTrafficSourceAnalytics"
+      },
+      "description": "Traffic source breakdown counters readable only by profile owner or Master Admin with strict +1 visitor writes."
+    },
+    "/public_profiles/{slug}/analytics_countries/{countryCode}": {
+      "schema": {
+        "$ref": "#/entities/ProfileCountryAnalytics"
+      },
+      "description": "Geographic country visitor counters readable only by profile owner or Master Admin with strict +1 visitor writes."
+    },
+    "/public_profiles/{slug}/media/{mediaId}": {
+      "schema": {
+        "$ref": "#/entities/ProfileMedia"
+      },
+      "description": "Strictly bounded compressed avatar and cover media assets (assets doc) gated by profile ownership and active subscription."
+    },
+    "/renewal_requests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/RenewalRequest"
+      },
+      "description": "In-platform subscription upgrade/renewal requests submitted by tenant owners and processed by Master Admin."
+    },
+    "/audit_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/AuditLog"
+      },
+      "description": "Append-only immutable audit logs readable and creatable exclusively by Master Admin."
+    },
+    "/cards/{cardId}": {
+      "schema": {
+        "$ref": "#/entities/NfcCard"
+      },
+      "description": "PII-free physical NFC card registry supporting Master batch provisioning and verified user first-tap claiming."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": {
+        "$ref": "#/entities/Invoice"
+      },
+      "description": "Private invoice records readable only by Master Admin or owning tenant and writable exclusively by Master Admin."
+    }
+  }
+}

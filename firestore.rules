@@ -1,0 +1,1231 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // PILLAR 0: GLOBAL SAFETY NET — DENY BY DEFAULT
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL PRIMITIVE HELPERS
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isMasterAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'fotoalaa21@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 3 && slug.size() <= 48 && slug.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function isValidDomain(domain) {
+      return domain is string
+        && domain.size() >= 3
+        && domain.size() <= 120
+        && domain.matches('^[a-z0-9][a-z0-9.-]*\\.[a-z]{2,}$');
+    }
+
+    function isValidLayoutStyle(style) {
+      return style in [
+        'classic_list', 'bento_grid', 'glass_cards', 'neon_glow', 'minimal_clean',
+        'arch_hero', 'masonry_gallery', 'full_cover_hero', 'serif_editorial', 'carousel_hero', 'retro_neon'
+      ];
+    }
+
+    function isTenantDocActive(tenantData) {
+      return (tenantData.status == 'active' || tenantData.status == 'trial')
+        && tenantData.expiresAt is timestamp
+        && tenantData.expiresAt > request.time;
+    }
+
+    function isTenantActive(tenantId) {
+      return isValidId(tenantId)
+        && exists(/databases/$(database)/documents/tenants/$(tenantId))
+        && isTenantDocActive(get(/databases/$(database)/documents/tenants/$(tenantId)).data);
+    }
+
+    function getProfileData(slug) {
+      return get(/databases/$(database)/documents/public_profiles/$(slug)).data;
+    }
+
+    function isProfileOwner(slug) {
+      return isSignedIn()
+        && isValidSlug(slug)
+        && exists(/databases/$(database)/documents/public_profiles/$(slug))
+        && getProfileData(slug).ownerUid == request.auth.uid;
+    }
+
+    function isProfileActive(slug) {
+      return isValidSlug(slug)
+        && exists(/databases/$(database)/documents/public_profiles/$(slug))
+        && isTenantActive(getProfileData(slug).tenantId);
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP — NO resource/diff INSIDE HELPERS)
+    // =========================================================================
+    function isValidServiceLimits(limits) {
+      return limits is map
+        && limits.keys().hasAll(['trial', 'starter', 'pro', 'enterprise'])
+        && limits.keys().hasOnly(['trial', 'starter', 'pro', 'enterprise'])
+        && limits.trial is int && limits.trial >= 0 && limits.trial <= 30
+        && limits.starter is int && limits.starter >= 0 && limits.starter <= 30
+        && limits.pro is int && limits.pro >= 0 && limits.pro <= 30
+        && limits.enterprise is int && limits.enterprise >= 0 && limits.enterprise <= 30;
+    }
+
+    function isValidFeatureFlagSet(flags) {
+      return flags is map
+        && flags.keys().hasOnly([
+          'customerInbox', 'nfcStudio', 'qrStudio', 'analytics',
+          'customDomain', 'hideBranding', 'nicheWidgets'
+        ])
+        && (!('customerInbox' in flags) || flags.customerInbox is bool)
+        && (!('nfcStudio' in flags) || flags.nfcStudio is bool)
+        && (!('qrStudio' in flags) || flags.qrStudio is bool)
+        && (!('analytics' in flags) || flags.analytics is bool)
+        && (!('customDomain' in flags) || flags.customDomain is bool)
+        && (!('hideBranding' in flags) || flags.hideBranding is bool)
+        && (!('nicheWidgets' in flags) || flags.nicheWidgets is bool);
+    }
+
+    function isValidPlanFeatureFlags(planFlags) {
+      return planFlags is map
+        && planFlags.keys().hasOnly(['trial', 'starter', 'pro', 'enterprise'])
+        && (!('trial' in planFlags) || isValidFeatureFlagSet(planFlags.trial))
+        && (!('starter' in planFlags) || isValidFeatureFlagSet(planFlags.starter))
+        && (!('pro' in planFlags) || isValidFeatureFlagSet(planFlags.pro))
+        && (!('enterprise' in planFlags) || isValidFeatureFlagSet(planFlags.enterprise));
+    }
+
+    function isValidBrandAsset(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (
+          val.size() == 0
+          || val.matches('^https://[^\\s]+$')
+          || val.split(',')[0] in [
+            'data:image/jpeg;base64',
+            'data:image/jpg;base64',
+            'data:image/png;base64',
+            'data:image/webp;base64'
+          ]
+        );
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['siteName', 'trialDays', 'announcement', 'plans', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly([
+          'siteName', 'trialDays', 'announcement', 'plans',
+          'enableServicesGlobal', 'serviceLimits', 'planFeatureFlags',
+          'tryExchangeRate', 'cloudinaryCloudName', 'cloudinaryUploadPreset', 'cloudinaryBaseFolder',
+          'brandLogoUrl', 'brandIconUrl',
+          'updatedAt', 'updatedBy'
+        ])
+        && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 80
+        && data.trialDays is int && data.trialDays >= 1 && data.trialDays <= 60
+        && data.announcement is string && data.announcement.size() <= 300
+        && data.plans is list && data.plans.size() >= 1 && data.plans.size() <= 6
+        && data.plans[0] is map
+        && (!('enableServicesGlobal' in data) || data.enableServicesGlobal is bool)
+        && (!('serviceLimits' in data) || isValidServiceLimits(data.serviceLimits))
+        && (!('planFeatureFlags' in data) || isValidPlanFeatureFlags(data.planFeatureFlags))
+        && (!('tryExchangeRate' in data) || ((data.tryExchangeRate is int || data.tryExchangeRate is float) && data.tryExchangeRate >= 1 && data.tryExchangeRate <= 500))
+        && (!('cloudinaryCloudName' in data) || (data.cloudinaryCloudName is string && data.cloudinaryCloudName.size() <= 80 && data.cloudinaryCloudName.matches('^[a-zA-Z0-9_\\-]*$')))
+        && (!('cloudinaryUploadPreset' in data) || (data.cloudinaryUploadPreset is string && data.cloudinaryUploadPreset.size() <= 80 && data.cloudinaryUploadPreset.matches('^[a-zA-Z0-9_\\-]*$')))
+        && (!('cloudinaryBaseFolder' in data) || (data.cloudinaryBaseFolder is string && data.cloudinaryBaseFolder.size() <= 120 && data.cloudinaryBaseFolder.matches('^[a-zA-Z0-9_\\/-]*$')))
+        && (!('brandLogoUrl' in data) || isValidBrandAsset(data.brandLogoUrl, 70000))
+        && (!('brandIconUrl' in data) || isValidBrandAsset(data.brandIconUrl, 45000))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 160;
+    }
+
+    function isValidPlatformTemplate(data) {
+      return data.keys().hasAll([
+          'id', 'category', 'isPublished', 'order', 'isFree',
+          'titleAr', 'titleEn', 'badgeAr', 'badgeEn', 'descriptionAr', 'descriptionEn',
+          'icon', 'accentColor', 'themeId', 'layoutStyle',
+          'sampleName', 'sampleTagline', 'sampleBio', 'sampleAvatar', 'sampleCover',
+          'specialBadge', 'quickActions', 'sampleLinks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'category', 'isPublished', 'order', 'isFree',
+          'titleAr', 'titleEn', 'badgeAr', 'badgeEn', 'descriptionAr', 'descriptionEn',
+          'icon', 'accentColor', 'themeId', 'layoutStyle',
+          'sampleName', 'sampleTagline', 'sampleBio', 'sampleAvatar', 'sampleCover',
+          'specialBadge', 'quickActions', 'sampleLinks',
+          'stats', 'featuredItems', 'meta', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 2 && data.id.size() <= 48 && data.id.matches('^[a-z0-9_\\-]+$')
+        && data.category in ['business', 'creative', 'lifestyle', 'events_faith', 'tech']
+        && data.isPublished is bool
+        && data.order is int && data.order >= 0 && data.order <= 500
+        && data.isFree is bool
+        && data.titleAr is string && data.titleAr.size() >= 1 && data.titleAr.size() <= 100
+        && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 100
+        && data.badgeAr is string && data.badgeAr.size() <= 60
+        && data.badgeEn is string && data.badgeEn.size() <= 60
+        && data.descriptionAr is string && data.descriptionAr.size() <= 400
+        && data.descriptionEn is string && data.descriptionEn.size() <= 400
+        && data.icon is string && data.icon.size() <= 40
+        && data.accentColor is string && data.accentColor.size() <= 24
+        && data.themeId is string && data.themeId.size() >= 1 && data.themeId.size() <= 60
+        && isValidLayoutStyle(data.layoutStyle)
+        && data.sampleName is string && data.sampleName.size() <= 80
+        && data.sampleTagline is string && data.sampleTagline.size() <= 140
+        && data.sampleBio is string && data.sampleBio.size() <= 500
+        && data.sampleAvatar is string && data.sampleAvatar.size() <= 600
+        && data.sampleCover is string && data.sampleCover.size() <= 600
+        && data.specialBadge is string && data.specialBadge.size() <= 80
+        && data.quickActions is list && data.quickActions.size() <= 4
+        && data.sampleLinks is list && data.sampleLinks.size() <= 10
+        && (!('stats' in data) || (data.stats is list && data.stats.size() <= 4))
+        && (!('featuredItems' in data) || (data.featuredItems is list && data.featuredItems.size() <= 4))
+        && (!('meta' in data) || data.meta is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'ownerEmail', 'slug', 'displayName', 'plan', 'status',
+          'isVerified', 'trialStartedAt', 'expiresAt', 'billingNotes',
+          'viewsCount', 'clicksCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'ownerEmail', 'slug', 'displayName', 'plan', 'status',
+          'isVerified', 'trialStartedAt', 'expiresAt', 'billingNotes',
+          'viewsCount', 'clicksCount', 'customDomain', 'customDomainStatus',
+          'featureOverrides', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
+        && isValidSlug(data.slug)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.plan in ['trial', 'starter', 'pro', 'enterprise']
+        && data.status in ['trial', 'active', 'suspended', 'expired']
+        && data.isVerified is bool
+        && data.trialStartedAt is timestamp
+        && data.expiresAt is timestamp
+        && data.billingNotes is string && data.billingNotes.size() <= 500
+        && data.viewsCount is int && data.viewsCount >= 0
+        && data.clicksCount is int && data.clicksCount >= 0
+        && (!('customDomain' in data) || (data.customDomain is string && data.customDomain.size() <= 120 && (data.customDomain == '' || isValidDomain(data.customDomain))))
+        && (!('customDomainStatus' in data) || data.customDomainStatus in ['none', 'pending', 'active'])
+        && (!('featureOverrides' in data) || isValidFeatureFlagSet(data.featureOverrides))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomDomainMapping(data) {
+      return data.keys().hasAll(['domain', 'slug', 'tenantId', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['domain', 'slug', 'tenantId', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidDomain(data.domain)
+        && isValidSlug(data.slug)
+        && isValidId(data.tenantId)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll([
+          'tenantId', 'ownerUid', 'slug', 'displayName', 'tagline', 'bio',
+          'avatarUrl', 'coverUrl', 'themeId', 'accentColor', 'layoutStyle',
+          'businessActivity', 'isVerified', 'contactPhone', 'contactEmail',
+          'contactWhatsapp', 'contactAddress', 'contactCompany',
+          'contactJobTitle', 'contactWebsite', 'enableVCard', 'enableWebShare',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'ownerUid', 'slug', 'displayName', 'tagline', 'bio',
+          'avatarUrl', 'coverUrl', 'themeId', 'accentColor', 'layoutStyle',
+          'businessActivity', 'templateId', 'isVerified', 'contactPhone', 'contactEmail',
+          'contactWhatsapp', 'contactAddress', 'contactCompany',
+          'contactJobTitle', 'contactWebsite', 'enableVCard', 'enableWebShare',
+          'showServices', 'enableBooking', 'fontFamily', 'nfcMode', 'nfcCardStyle',
+          'hideBranding', 'customDomain', 'customDomainStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.tenantId)
+        && isValidId(data.ownerUid)
+        && isValidSlug(data.slug)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.tagline is string && data.tagline.size() <= 140
+        && data.bio is string && data.bio.size() <= 500
+        && data.avatarUrl is string && data.avatarUrl.size() <= 600
+        && data.coverUrl is string && data.coverUrl.size() <= 600
+        && data.themeId is string && data.themeId.size() >= 1 && data.themeId.size() <= 60
+        && data.accentColor is string && data.accentColor.size() <= 24
+        && isValidLayoutStyle(data.layoutStyle)
+        && data.businessActivity is string && data.businessActivity.size() <= 40
+        && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 64))
+        && data.isVerified is bool
+        && data.contactPhone is string && data.contactPhone.size() <= 40
+        && data.contactEmail is string && data.contactEmail.size() <= 160
+        && data.contactWhatsapp is string && data.contactWhatsapp.size() <= 40
+        && data.contactAddress is string && data.contactAddress.size() <= 160
+        && data.contactCompany is string && data.contactCompany.size() <= 100
+        && data.contactJobTitle is string && data.contactJobTitle.size() <= 100
+        && data.contactWebsite is string && data.contactWebsite.size() <= 300
+        && data.enableVCard is bool
+        && data.enableWebShare is bool
+        && (!('showServices' in data) || data.showServices is bool)
+        && (!('enableBooking' in data) || data.enableBooking is bool)
+        && (!('fontFamily' in data) || (data.fontFamily is string && data.fontFamily.size() <= 24))
+        && (!('nfcMode' in data) || (data.nfcMode is string && data.nfcMode.size() <= 24))
+        && (!('nfcCardStyle' in data) || (data.nfcCardStyle is string && data.nfcCardStyle.size() <= 24))
+        && (!('hideBranding' in data) || data.hideBranding is bool)
+        && (!('customDomain' in data) || (data.customDomain is string && data.customDomain.size() <= 120 && (data.customDomain == '' || isValidDomain(data.customDomain))))
+        && (!('customDomainStatus' in data) || data.customDomainStatus in ['none', 'pending', 'active'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBioLink(data) {
+      return data.keys().hasAll([
+          'title', 'url', 'platformKey', 'iconName', 'color', 'badge',
+          'order', 'isActive', 'isPinned', 'clicks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'url', 'platformKey', 'iconName', 'color', 'badge',
+          'order', 'isActive', 'isPinned', 'clicks', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.url is string && data.url.size() >= 1 && data.url.size() <= 500
+        && data.platformKey is string && data.platformKey.size() >= 1 && data.platformKey.size() <= 32
+        && data.iconName is string && data.iconName.size() <= 40
+        && data.color is string && data.color.size() <= 24
+        && data.badge is string && data.badge.size() <= 40
+        && data.order is int && data.order >= 0 && data.order <= 500
+        && data.isActive is bool
+        && data.isPinned is bool
+        && data.clicks is int && data.clicks >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBioService(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'priceLabel', 'actionUrl', 'actionLabel',
+          'order', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'priceLabel', 'actionUrl', 'actionLabel',
+          'order', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.description is string && data.description.size() <= 400
+        && data.priceLabel is string && data.priceLabel.size() <= 40
+        && data.actionUrl is string && data.actionUrl.size() <= 500
+        && data.actionLabel is string && data.actionLabel.size() <= 60
+        && data.order is int && data.order >= 0 && data.order <= 200
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfileInquiry(data) {
+      return data.keys().hasAll([
+          'inquiryType', 'senderName', 'senderContact', 'message',
+          'rating', 'status', 'ownerNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'inquiryType', 'senderName', 'senderContact', 'message',
+          'rating', 'status', 'ownerNote', 'createdAt', 'updatedAt'
+        ])
+        && data.inquiryType in ['message', 'order', 'review']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.senderContact is string && data.senderContact.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 800
+        && data.rating is int && data.rating >= 0 && data.rating <= 5
+        && data.status in ['new', 'read', 'replied', 'archived']
+        && data.ownerNote is string && data.ownerNote.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfileStats(data) {
+      return data.keys().hasAll(['viewsCount', 'clicksCount', 'updatedAt'])
+        && data.keys().hasOnly(['viewsCount', 'clicksCount', 'inquiriesCount', 'vcardCount', 'nfcTapsCount', 'updatedAt'])
+        && data.viewsCount is int && data.viewsCount >= 0
+        && data.clicksCount is int && data.clicksCount >= 0
+        && (!('inquiriesCount' in data) || (data.inquiriesCount is int && data.inquiriesCount >= 0))
+        && (!('vcardCount' in data) || (data.vcardCount is int && data.vcardCount >= 0))
+        && (!('nfcTapsCount' in data) || (data.nfcTapsCount is int && data.nfcTapsCount >= 0))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfileMedia(data) {
+      return data.keys().hasAll(['avatarData', 'coverData', 'updatedAt'])
+        && data.keys().hasOnly(['avatarData', 'coverData', 'updatedAt'])
+        && data.avatarData is string && data.avatarData.size() <= 70000
+        && (
+          data.avatarData.size() == 0
+          || data.avatarData.split(',')[0] in [
+            'data:image/jpeg;base64',
+            'data:image/jpg;base64',
+            'data:image/png;base64',
+            'data:image/webp;base64'
+          ]
+        )
+        && data.coverData is string && data.coverData.size() <= 140000
+        && (
+          data.coverData.size() == 0
+          || data.coverData.split(',')[0] in [
+            'data:image/jpeg;base64',
+            'data:image/jpg;base64',
+            'data:image/png;base64',
+            'data:image/webp;base64'
+          ]
+        )
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyDateKey(dateKey) {
+      return dateKey is string
+        && dateKey.size() == 10
+        && dateKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isValidTrafficSourceKey(sourceKey) {
+      return sourceKey is string
+        && sourceKey in [
+          'direct', 'instagram', 'whatsapp', 'tiktok', 'facebook', 'youtube',
+          'snapchat', 'twitter', 'linkedin', 'telegram', 'google', 'qr', 'nfc', 'other'
+        ];
+    }
+
+    function isValidCountryCode(code) {
+      return code is string
+        && (code == 'OTHER' || (code.size() == 2 && code.matches('^[A-Z]{2}$')));
+    }
+
+    function isValidDailyAnalytics(data) {
+      return data.keys().hasAll(['date', 'views', 'clicks', 'vcard', 'nfc', 'updatedAt'])
+        && data.keys().hasOnly(['date', 'views', 'clicks', 'vcard', 'nfc', 'updatedAt'])
+        && isValidDailyDateKey(data.date)
+        && data.views is int && data.views >= 0 && data.views <= 100000000
+        && data.clicks is int && data.clicks >= 0 && data.clicks <= 100000000
+        && data.vcard is int && data.vcard >= 0 && data.vcard <= 100000000
+        && data.nfc is int && data.nfc >= 0 && data.nfc <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSourceAnalytics(data) {
+      return data.keys().hasAll(['key', 'views', 'updatedAt'])
+        && data.keys().hasOnly(['key', 'views', 'updatedAt'])
+        && isValidTrafficSourceKey(data.key)
+        && data.views is int && data.views >= 0 && data.views <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCountryAnalytics(data) {
+      return data.keys().hasAll(['code', 'views', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'views', 'updatedAt'])
+        && isValidCountryCode(data.code)
+        && data.views is int && data.views >= 0 && data.views <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRenewalRequest(data) {
+      return data.keys().hasAll([
+          'tenantId', 'ownerUid', 'ownerEmail', 'slug', 'requestedPlan',
+          'paymentMethod', 'note', 'requestStatus', 'adminReply',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'ownerUid', 'ownerEmail', 'slug', 'requestedPlan',
+          'paymentMethod', 'note', 'requestStatus', 'adminReply',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.tenantId)
+        && isValidId(data.ownerUid)
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
+        && isValidSlug(data.slug)
+        && data.requestedPlan in ['starter', 'pro', 'enterprise']
+        && data.paymentMethod in ['alaa_reklam_store', 'master_direct']
+        && data.note is string && data.note.size() <= 500
+        && data.requestStatus in ['pending', 'approved', 'rejected']
+        && data.adminReply is string && data.adminReply.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorEmail', 'action', 'targetTenantId',
+          'targetSlug', 'category', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid', 'actorEmail', 'action', 'targetTenantId',
+          'targetSlug', 'category', 'details', 'createdAt'
+        ])
+        && isValidId(data.actorUid)
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && data.targetTenantId is string && data.targetTenantId.size() <= 128
+        && data.targetSlug is string && data.targetSlug.size() <= 60
+        && data.category in ['billing', 'security', 'moderation', 'system']
+        && data.details is string && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNfcCard(data) {
+      return data.keys().hasAll([
+          'cardId', 'batchLabel', 'isActivated', 'linkedSlug',
+          'ownerUid', 'tenantId', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cardId', 'batchLabel', 'isActivated', 'linkedSlug',
+          'ownerUid', 'tenantId', 'notes', 'activatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.cardId)
+        && data.cardId.size() >= 3 && data.cardId.size() <= 64
+        && data.batchLabel is string && data.batchLabel.size() <= 80
+        && data.isActivated is bool
+        && data.linkedSlug is string && data.linkedSlug.size() <= 48 && (data.linkedSlug == '' || isValidSlug(data.linkedSlug))
+        && data.ownerUid is string && data.ownerUid.size() <= 128 && (data.ownerUid == '' || isValidId(data.ownerUid))
+        && data.tenantId is string && data.tenantId.size() <= 128 && (data.tenantId == '' || isValidId(data.tenantId))
+        && data.notes is string && data.notes.size() <= 200
+        && (!('activatedAt' in data) || data.activatedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'invoiceId', 'tenantId', 'ownerUid', 'ownerEmail', 'slug', 'displayName',
+          'invoiceType', 'plan', 'amount', 'currency', 'status',
+          'paymentMethod', 'referenceNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'invoiceId', 'tenantId', 'ownerUid', 'ownerEmail', 'slug', 'displayName',
+          'invoiceType', 'plan', 'amount', 'currency', 'status',
+          'paymentMethod', 'referenceNote', 'paidAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.invoiceId)
+        && data.invoiceId.size() >= 3 && data.invoiceId.size() <= 64
+        && isValidId(data.tenantId)
+        && data.ownerUid is string && data.ownerUid.size() <= 128 && (data.ownerUid == '' || isValidId(data.ownerUid))
+        && data.ownerEmail is string && data.ownerEmail.size() <= 160
+        && isValidSlug(data.slug)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.invoiceType in ['subscription', 'nfc_batch', 'custom_domain', 'other']
+        && data.plan in ['trial', 'starter', 'pro', 'enterprise', 'custom']
+        && (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 1000000
+        && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
+        && data.status in ['paid', 'pending', 'cancelled']
+        && data.paymentMethod in ['alaa_reklam_store', 'master_direct', 'cash', 'bank_transfer']
+        && data.referenceNote is string && data.referenceNote.size() <= 400
+        && (!('paidAt' in data) || data.paidAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // 1. PLATFORM SETTINGS (PUBLIC GET ONLY, MASTER ADMIN WRITE)
+    // =========================================================================
+    match /platform_settings/{settingId} {
+      allow get: if settingId == 'global';
+      allow list: if isMasterAdmin();
+      allow create, update: if isMasterAdmin()
+        && settingId == 'global'
+        && isValidPlatformSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.token.email;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 1B. DYNAMIC NICHE TEMPLATES (PUBLISHED PUBLIC READ, MASTER ADMIN CRUD)
+    // =========================================================================
+    match /platform_templates/{templateId} {
+      allow get: if isValidId(templateId)
+        && (isMasterAdmin() || resource == null || existing().isPublished == true);
+
+      allow list: if isMasterAdmin() || resource.data.isPublished == true;
+
+      allow create: if isValidId(templateId)
+        && isMasterAdmin()
+        && isValidPlatformTemplate(incoming())
+        && incoming().id == templateId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(templateId)
+        && isMasterAdmin()
+        && isValidPlatformTemplate(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(templateId) && isMasterAdmin();
+    }
+
+    // =========================================================================
+    // 1C. CUSTOM DOMAIN HOSTNAME MAPPINGS (GET-ONLY PUBLIC LOOKUP, MASTER CRUD)
+    // =========================================================================
+    match /custom_domains/{domain} {
+      allow get: if isValidDomain(domain);
+      allow list: if isMasterAdmin();
+
+      allow create: if isValidDomain(domain)
+        && isMasterAdmin()
+        && isValidCustomDomainMapping(incoming())
+        && incoming().domain == domain
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/tenants/$(incoming().tenantId))
+        && exists(/databases/$(database)/documents/public_profiles/$(incoming().slug));
+
+      allow update: if isValidDomain(domain)
+        && isMasterAdmin()
+        && isValidCustomDomainMapping(incoming())
+        && incoming().domain == existing().domain
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidDomain(domain) && isMasterAdmin();
+    }
+
+    // =========================================================================
+    // 2. TENANTS (PRIVATE PII + SUBSCRIPTION CONTROL)
+    // =========================================================================
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId)
+        && (
+          isMasterAdmin()
+          || (isSignedIn() && tenantId == request.auth.uid)
+          || (isSignedIn() && resource != null && existing().ownerUid == request.auth.uid)
+        );
+
+      allow list: if isMasterAdmin()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isValidId(tenantId)
+        && isValidTenant(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isMasterAdmin()
+          || (
+            isVerifiedUser()
+            && tenantId == request.auth.uid
+            && incoming().ownerUid == request.auth.uid
+            && incoming().ownerEmail == request.auth.token.email
+            && incoming().plan == 'trial'
+            && incoming().status == 'trial'
+            && incoming().isVerified == false
+            && !('customDomain' in incoming())
+            && !('customDomainStatus' in incoming())
+            && incoming().billingNotes == ''
+            && incoming().viewsCount == 0
+            && incoming().clicksCount == 0
+            && incoming().trialStartedAt == request.time
+            && incoming().expiresAt > request.time + duration.value(6, 'd')
+            && incoming().expiresAt <= request.time + duration.value(7, 'd') + duration.value(10, 'm')
+            && existsAfter(/databases/$(database)/documents/public_profiles/$(incoming().slug))
+          )
+        );
+
+      // Action-Based Update: Tenant can NEVER alter plan, status, expiresAt, ownerUid, isVerified, customDomain, billingNotes, or slug
+      allow update: if isValidId(tenantId)
+        && isValidTenant(incoming())
+        && incoming().slug == existing().slug
+        && incoming().createdAt == existing().createdAt
+        && incoming().trialStartedAt == existing().trialStartedAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isMasterAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'plan', 'status', 'isVerified', 'expiresAt',
+              'customDomain', 'customDomainStatus', 'featureOverrides',
+              'billingNotes', 'ownerUid', 'ownerEmail', 'updatedAt'
+            ])
+          )
+          || (
+            isVerifiedUser()
+            && existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().ownerEmail == existing().ownerEmail
+            && isTenantDocActive(existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(tenantId) && isMasterAdmin();
+    }
+
+    // =========================================================================
+    // 3. PUBLIC PROFILES & SUBCOLLECTIONS (PII-FREE BIO PAGES)
+    // =========================================================================
+    match /public_profiles/{slug} {
+      allow get: if isValidSlug(slug)
+        && (
+          resource == null
+          || isMasterAdmin()
+          || (isSignedIn() && existing().ownerUid == request.auth.uid)
+          || isTenantActive(existing().tenantId)
+        );
+
+      // Prevent public scraping: only Master Admin or own profiles may be listed
+      allow list: if isMasterAdmin()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isValidSlug(slug)
+        && isValidPublicProfile(incoming())
+        && incoming().slug == slug
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId))
+        && (
+          isMasterAdmin()
+          || (
+            isVerifiedUser()
+            && incoming().tenantId == request.auth.uid
+            && incoming().ownerUid == request.auth.uid
+            && incoming().isVerified == false
+            && !('customDomain' in incoming())
+            && !('customDomainStatus' in incoming())
+          )
+        );
+
+      allow update: if isValidSlug(slug)
+        && isValidPublicProfile(incoming())
+        && incoming().tenantId == existing().tenantId
+        && incoming().slug == existing().slug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isMasterAdmin()
+          || (
+            isVerifiedUser()
+            && existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && isTenantActive(existing().tenantId)
+            && incoming().isVerified == existing().isVerified
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'tagline', 'bio', 'avatarUrl', 'coverUrl',
+              'themeId', 'accentColor', 'layoutStyle', 'businessActivity', 'templateId',
+              'contactPhone', 'contactEmail', 'contactWhatsapp', 'contactAddress',
+              'contactCompany', 'contactJobTitle', 'contactWebsite',
+              'enableVCard', 'enableWebShare', 'showServices', 'enableBooking',
+              'fontFamily', 'nfcMode', 'nfcCardStyle', 'hideBranding', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidSlug(slug) && isMasterAdmin();
+
+      // Subcollection: Smart Links (Master Gate on parent profile & active subscription)
+      match /links/{linkId} {
+        allow get: if isValidSlug(slug) && isValidId(linkId)
+          && (isMasterAdmin() || isProfileOwner(slug) || isProfileActive(slug));
+
+        allow list: if isValidSlug(slug)
+          && (isMasterAdmin() || isProfileOwner(slug) || isProfileActive(slug));
+
+        allow create: if isValidSlug(slug) && isValidId(linkId)
+          && isValidBioLink(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().clicks == 0
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug) && isProfileActive(slug)));
+
+        allow update: if isValidSlug(slug) && isValidId(linkId)
+          && isValidBioLink(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isVerifiedUser()
+              && isProfileOwner(slug)
+              && isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'url', 'platformKey', 'iconName', 'color', 'badge',
+                'order', 'isActive', 'isPinned', 'updatedAt'
+              ])
+            )
+            || (
+              isProfileActive(slug)
+              && existing().isActive == true
+              && incoming().diff(existing()).affectedKeys().hasOnly(['clicks', 'updatedAt'])
+              && incoming().clicks == existing().clicks + 1
+            )
+          );
+
+        allow delete: if isValidSlug(slug) && isValidId(linkId)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug) && isProfileActive(slug)));
+      }
+
+      // Subcollection: Services / Offerings (Master Gate on parent profile & active subscription)
+      match /services/{serviceId} {
+        allow get: if isValidSlug(slug) && isValidId(serviceId)
+          && (isMasterAdmin() || isProfileOwner(slug) || isProfileActive(slug));
+
+        allow list: if isValidSlug(slug)
+          && (isMasterAdmin() || isProfileOwner(slug) || isProfileActive(slug));
+
+        allow create: if isValidSlug(slug) && isValidId(serviceId)
+          && isValidBioService(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug) && isProfileActive(slug)));
+
+        allow update: if isValidSlug(slug) && isValidId(serviceId)
+          && isValidBioService(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isVerifiedUser()
+              && isProfileOwner(slug)
+              && isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'description', 'priceLabel', 'actionUrl', 'actionLabel',
+                'order', 'isActive', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidSlug(slug) && isValidId(serviceId)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug) && isProfileActive(slug)));
+      }
+
+      // Subcollection: Customer Inquiries, Orders & Reviews (Create by visitor on active bio, Read/Manage strictly Owner/Master)
+      match /inquiries/{inquiryId} {
+        allow get: if isValidSlug(slug) && isValidId(inquiryId)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug)));
+
+        allow list: if isValidSlug(slug)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug)));
+
+        allow create: if isValidSlug(slug) && isValidId(inquiryId)
+          && isValidProfileInquiry(incoming())
+          && incoming().status == 'new'
+          && incoming().ownerNote == ''
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isProfileActive(slug);
+
+        allow update: if isValidSlug(slug) && isValidId(inquiryId)
+          && isValidProfileInquiry(incoming())
+          && incoming().inquiryType == existing().inquiryType
+          && incoming().senderName == existing().senderName
+          && incoming().senderContact == existing().senderContact
+          && incoming().message == existing().message
+          && incoming().rating == existing().rating
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerNote', 'updatedAt'])
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug) && isProfileActive(slug)));
+
+        allow delete: if isValidSlug(slug) && isValidId(inquiryId)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug) && isProfileActive(slug)));
+      }
+
+      // Subcollection: Live Analytics Counters (Strict +1 atomic increments on active profiles)
+      match /stats/{statId} {
+        allow get: if isValidSlug(slug) && isValidId(statId)
+          && statId == 'summary'
+          && (isMasterAdmin() || isProfileOwner(slug) || isProfileActive(slug));
+
+        allow list: if false;
+
+        allow create: if isValidSlug(slug) && isValidId(statId)
+          && statId == 'summary'
+          && isValidProfileStats(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isVerifiedUser()
+              && isProfileOwner(slug)
+              && incoming().viewsCount == 0
+              && incoming().clicksCount == 0
+              && (!('inquiriesCount' in incoming()) || incoming().inquiriesCount == 0)
+              && (!('vcardCount' in incoming()) || incoming().vcardCount == 0)
+              && (!('nfcTapsCount' in incoming()) || incoming().nfcTapsCount == 0)
+            )
+            || (
+              isProfileActive(slug)
+              && (
+                (incoming().viewsCount == 1 && incoming().clicksCount == 0 && (!('inquiriesCount' in incoming()) || incoming().inquiriesCount == 0) && (!('vcardCount' in incoming()) || incoming().vcardCount == 0) && (!('nfcTapsCount' in incoming()) || incoming().nfcTapsCount == 0))
+                || (incoming().viewsCount == 0 && incoming().clicksCount == 1 && (!('inquiriesCount' in incoming()) || incoming().inquiriesCount == 0) && (!('vcardCount' in incoming()) || incoming().vcardCount == 0) && (!('nfcTapsCount' in incoming()) || incoming().nfcTapsCount == 0))
+                || (incoming().viewsCount == 0 && incoming().clicksCount == 0 && ('inquiriesCount' in incoming()) && incoming().inquiriesCount == 1 && (!('vcardCount' in incoming()) || incoming().vcardCount == 0) && (!('nfcTapsCount' in incoming()) || incoming().nfcTapsCount == 0))
+                || (incoming().viewsCount == 0 && incoming().clicksCount == 0 && (!('inquiriesCount' in incoming()) || incoming().inquiriesCount == 0) && ('vcardCount' in incoming()) && incoming().vcardCount == 1 && (!('nfcTapsCount' in incoming()) || incoming().nfcTapsCount == 0))
+                || (incoming().viewsCount == 0 && incoming().clicksCount == 0 && (!('inquiriesCount' in incoming()) || incoming().inquiriesCount == 0) && (!('vcardCount' in incoming()) || incoming().vcardCount == 0) && ('nfcTapsCount' in incoming()) && incoming().nfcTapsCount == 1)
+              )
+            )
+          );
+
+        allow update: if isValidSlug(slug) && isValidId(statId)
+          && statId == 'summary'
+          && isValidProfileStats(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'updatedAt'])
+              && incoming().viewsCount == existing().viewsCount + 1
+            )
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['clicksCount', 'updatedAt'])
+              && incoming().clicksCount == existing().clicksCount + 1
+            )
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['inquiriesCount', 'updatedAt'])
+              && (
+                (!('inquiriesCount' in existing()) && incoming().inquiriesCount == 1)
+                || ('inquiriesCount' in existing() && incoming().inquiriesCount == existing().inquiriesCount + 1)
+              )
+            )
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['vcardCount', 'updatedAt'])
+              && (
+                (!('vcardCount' in existing()) && incoming().vcardCount == 1)
+                || ('vcardCount' in existing() && incoming().vcardCount == existing().vcardCount + 1)
+              )
+            )
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['nfcTapsCount', 'updatedAt'])
+              && (
+                (!('nfcTapsCount' in existing()) && incoming().nfcTapsCount == 1)
+                || ('nfcTapsCount' in existing() && incoming().nfcTapsCount == existing().nfcTapsCount + 1)
+              )
+            )
+          );
+
+        allow delete: if isValidSlug(slug) && isValidId(statId)
+          && statId == 'summary'
+          && isMasterAdmin();
+      }
+
+      // Subcollection: Daily Analytics Time-Series (owner/master read, strict +1 visitor writes)
+      match /analytics_daily/{dateKey} {
+        allow get: if isValidSlug(slug) && isValidDailyDateKey(dateKey)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug)));
+
+        allow list: if isValidSlug(slug)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug)));
+
+        allow create: if isValidSlug(slug) && isValidDailyDateKey(dateKey)
+          && isValidDailyAnalytics(incoming())
+          && incoming().date == dateKey
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isProfileActive(slug)
+              && (
+                (incoming().views == 1 && incoming().clicks == 0 && incoming().vcard == 0 && incoming().nfc == 0)
+                || (incoming().views == 0 && incoming().clicks == 1 && incoming().vcard == 0 && incoming().nfc == 0)
+                || (incoming().views == 0 && incoming().clicks == 0 && incoming().vcard == 1 && incoming().nfc == 0)
+                || (incoming().views == 0 && incoming().clicks == 0 && incoming().vcard == 0 && incoming().nfc == 1)
+              )
+            )
+          );
+
+        allow update: if isValidSlug(slug) && isValidDailyDateKey(dateKey)
+          && isValidDailyAnalytics(incoming())
+          && incoming().date == existing().date
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['views', 'updatedAt'])
+              && incoming().views == existing().views + 1
+            )
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['clicks', 'updatedAt'])
+              && incoming().clicks == existing().clicks + 1
+            )
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['vcard', 'updatedAt'])
+              && incoming().vcard == existing().vcard + 1
+            )
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['nfc', 'updatedAt'])
+              && incoming().nfc == existing().nfc + 1
+            )
+          );
+
+        allow delete: if isValidSlug(slug) && isValidDailyDateKey(dateKey) && isMasterAdmin();
+      }
+
+      // Subcollection: Traffic Source Counters (owner/master read, strict +1 visitor writes)
+      match /analytics_sources/{sourceKey} {
+        allow get: if isValidSlug(slug) && isValidTrafficSourceKey(sourceKey)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug)));
+
+        allow list: if isValidSlug(slug)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug)));
+
+        allow create: if isValidSlug(slug) && isValidTrafficSourceKey(sourceKey)
+          && isValidSourceAnalytics(incoming())
+          && incoming().key == sourceKey
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (isProfileActive(slug) && incoming().views == 1)
+          );
+
+        allow update: if isValidSlug(slug) && isValidTrafficSourceKey(sourceKey)
+          && isValidSourceAnalytics(incoming())
+          && incoming().key == existing().key
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['views', 'updatedAt'])
+              && incoming().views == existing().views + 1
+            )
+          );
+
+        allow delete: if isValidSlug(slug) && isValidTrafficSourceKey(sourceKey) && isMasterAdmin();
+      }
+
+      // Subcollection: Visitor Geographic Country Counters (owner/master read, strict +1 visitor writes)
+      match /analytics_countries/{countryCode} {
+        allow get: if isValidSlug(slug) && isValidCountryCode(countryCode)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug)));
+
+        allow list: if isValidSlug(slug)
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug)));
+
+        allow create: if isValidSlug(slug) && isValidCountryCode(countryCode)
+          && isValidCountryAnalytics(incoming())
+          && incoming().code == countryCode
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (isProfileActive(slug) && incoming().views == 1)
+          );
+
+        allow update: if isValidSlug(slug) && isValidCountryCode(countryCode)
+          && isValidCountryAnalytics(incoming())
+          && incoming().code == existing().code
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['views', 'updatedAt'])
+              && incoming().views == existing().views + 1
+            )
+          );
+
+        allow delete: if isValidSlug(slug) && isValidCountryCode(countryCode) && isMasterAdmin();
+      }
+
+      // Subcollection: Bounded Compressed Media Assets (Avatar & Cover images)
+      match /media/{mediaId} {
+        allow get: if isValidSlug(slug) && isValidId(mediaId)
+          && mediaId == 'assets'
+          && (isMasterAdmin() || isProfileOwner(slug) || isProfileActive(slug));
+
+        allow list: if false;
+
+        allow create: if isValidSlug(slug) && isValidId(mediaId)
+          && mediaId == 'assets'
+          && isValidProfileMedia(incoming())
+          && incoming().updatedAt == request.time
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug) && isProfileActive(slug)));
+
+        allow update: if isValidSlug(slug) && isValidId(mediaId)
+          && mediaId == 'assets'
+          && isValidProfileMedia(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isVerifiedUser()
+              && isProfileOwner(slug)
+              && isProfileActive(slug)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['avatarData', 'coverData', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isValidSlug(slug) && isValidId(mediaId)
+          && mediaId == 'assets'
+          && (isMasterAdmin() || (isVerifiedUser() && isProfileOwner(slug) && isProfileActive(slug)));
+      }
+    }
+
+    // =========================================================================
+    // 4. IN-PLATFORM RENEWAL & UPGRADE REQUESTS
+    // =========================================================================
+    match /renewal_requests/{requestId} {
+      allow get: if isValidId(requestId)
+        && (isMasterAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+
+      allow list: if isMasterAdmin()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      // Tenants (even when expired!) can create a pending renewal request for their own tenant
+      allow create: if isValidId(requestId)
+        && isValidRenewalRequest(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().requestStatus == 'pending'
+        && incoming().adminReply == ''
+        && exists(/databases/$(database)/documents/tenants/$(incoming().tenantId))
+        && (
+          isMasterAdmin()
+          || (
+            isVerifiedUser()
+            && incoming().ownerUid == request.auth.uid
+            && incoming().ownerEmail == request.auth.token.email
+            && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.ownerUid == request.auth.uid
+            && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.slug == incoming().slug
+          )
+        );
+
+      // Only Master Admin may approve/reject a request
+      allow update: if isValidId(requestId)
+        && isValidRenewalRequest(incoming())
+        && isMasterAdmin()
+        && incoming().tenantId == existing().tenantId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().slug == existing().slug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'requestStatus', 'adminReply', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(requestId) && isMasterAdmin();
+    }
+
+    // =========================================================================
+    // 5. IMMUTABLE MASTER ADMIN AUDIT LOGS
+    // =========================================================================
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isMasterAdmin();
+      allow list: if isMasterAdmin();
+      allow create: if isValidId(logId)
+        && isMasterAdmin()
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().actorEmail == request.auth.token.email
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 6. PHYSICAL NFC CARDS (BATCH PROVISIONING & TAP-TO-ACTIVATE)
+    // =========================================================================
+    match /cards/{cardId} {
+      allow get: if isValidId(cardId);
+
+      allow list: if isMasterAdmin()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isValidId(cardId)
+        && isMasterAdmin()
+        && isValidNfcCard(incoming())
+        && incoming().cardId == cardId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(cardId)
+        && isValidNfcCard(incoming())
+        && incoming().cardId == existing().cardId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isMasterAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'batchLabel', 'isActivated', 'linkedSlug', 'ownerUid',
+              'tenantId', 'notes', 'activatedAt', 'updatedAt'
+            ])
+          )
+          || (
+            isVerifiedUser()
+            && existing().isActivated == false
+            && incoming().isActivated == true
+            && incoming().ownerUid == request.auth.uid
+            && incoming().tenantId == request.auth.uid
+            && isValidSlug(incoming().linkedSlug)
+            && exists(/databases/$(database)/documents/public_profiles/$(incoming().linkedSlug))
+            && get(/databases/$(database)/documents/public_profiles/$(incoming().linkedSlug)).data.ownerUid == request.auth.uid
+            && incoming().activatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isActivated', 'linkedSlug', 'ownerUid', 'tenantId', 'activatedAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(cardId) && isMasterAdmin();
+    }
+
+    // =========================================================================
+    // 7. FINANCE & INVOICES (MASTER ADMIN CRUD, PRIVATE TENANT READ)
+    // =========================================================================
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId)
+        && (isMasterAdmin() || (isSignedIn() && resource != null && existing().ownerUid == request.auth.uid));
+
+      allow list: if isMasterAdmin()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isValidId(invoiceId)
+        && isMasterAdmin()
+        && isValidInvoice(incoming())
+        && incoming().invoiceId == invoiceId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(invoiceId)
+        && isMasterAdmin()
+        && isValidInvoice(incoming())
+        && incoming().invoiceId == existing().invoiceId
+        && incoming().tenantId == existing().tenantId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'amount', 'currency', 'paymentMethod', 'referenceNote', 'paidAt', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(invoiceId) && isMasterAdmin();
+    }
+  }
+}
