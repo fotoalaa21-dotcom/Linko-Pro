@@ -26,8 +26,16 @@ import {
   sanitizeTemplateSlug,
 } from './src/utils/templatePreview';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const CURRENT_MODULE_DIR =
+  typeof __dirname !== 'undefined'
+    ? __dirname
+    : path.dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = fs.existsSync(path.resolve(CURRENT_MODULE_DIR, 'firebase-applet-config.json'))
+  ? CURRENT_MODULE_DIR
+  : fs.existsSync(path.resolve(CURRENT_MODULE_DIR, '..', 'firebase-applet-config.json'))
+    ? path.resolve(CURRENT_MODULE_DIR, '..')
+    : process.cwd();
+const OFFICIAL_ORIGIN = 'https://linko.alaareklam.com';
 
 const PORT = Number(process.env.PORT) || 3000;
 const SUBSITE_ID = 'linkin-pro';
@@ -61,7 +69,7 @@ interface FirebaseAppletConfig {
 
 function loadFirebaseAppletConfig(): FirebaseAppletConfig {
   try {
-    const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const raw = fs.readFileSync(path.resolve(PROJECT_ROOT, 'firebase-applet-config.json'), 'utf8');
     return JSON.parse(raw) as FirebaseAppletConfig;
   } catch {
     return {};
@@ -224,6 +232,28 @@ function resolveMainSiteUrl(): {
   }
 }
 
+function isStaticTrustedSubsiteHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '');
+  if (!host) return false;
+  if (
+    host === 'linko.alaareklam.com' ||
+    host === 'www.linko.alaareklam.com' ||
+    host.endsWith('.alaareklam.com') ||
+    host.endsWith('.run.app')
+  ) {
+    return true;
+  }
+  const appOrigin = parseSafeHttpsOrigin(process.env.APP_URL);
+  if (appOrigin) {
+    try {
+      if (new URL(appOrigin).hostname.toLowerCase() === host) return true;
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
 function resolveSubsiteOrigin(req: Request, explicitOrigin?: unknown): string | null {
   const fromBody = parseSafeHttpsOrigin(explicitOrigin);
   if (fromBody) return fromBody;
@@ -232,13 +262,25 @@ function resolveSubsiteOrigin(req: Request, explicitOrigin?: unknown): string | 
   if (fromEnv) return fromEnv;
 
   const fromOriginHeader = parseSafeHttpsOrigin(req.headers.origin);
-  if (fromOriginHeader) return fromOriginHeader;
-
-  const forwardedHost = clampString(req.headers['x-forwarded-host'] || req.headers.host, 200);
-  if (forwardedHost && !/[\/\\@\s]/.test(forwardedHost)) {
-    return parseSafeHttpsOrigin(`https://${forwardedHost}`);
+  if (fromOriginHeader) {
+    try {
+      const host = new URL(fromOriginHeader).hostname.toLowerCase();
+      if (isStaticTrustedSubsiteHost(host)) return fromOriginHeader;
+    } catch {
+      // ignore
+    }
   }
-  return null;
+
+  const rawHost = clampString(req.headers['x-forwarded-host'] || req.headers.host, 200)
+    .split(',')[0]
+    .trim()
+    .replace(/:\d+$/, '')
+    .toLowerCase();
+  if (rawHost && !/[\/\\@\s]/.test(rawHost) && isStaticTrustedSubsiteHost(rawHost)) {
+    const candidate = parseSafeHttpsOrigin(`https://${rawHost}`);
+    if (candidate) return candidate;
+  }
+  return OFFICIAL_ORIGIN;
 }
 
 function getSyncApiKey(): string {
@@ -500,12 +542,73 @@ async function startServer(): Promise<void> {
       },
     })
   );
-  app.use((_req: Request, res: Response, next: NextFunction) => {
+  const isProd = process.env.NODE_ENV === 'production';
+  const cspScriptSrc = isProd
+    ? "'self' https://apis.google.com https://www.gstatic.com"
+    : "'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com";
+
+  const getAllowedCorsOrigin = (req: Request): string | null => {
+    const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (!rawOrigin) return null;
+    try {
+      const parsed = new URL(rawOrigin);
+      const host = parsed.hostname.toLowerCase();
+      if (!isProd && parsed.protocol === 'http:' && (host === 'localhost' || host === '127.0.0.1')) {
+        return parsed.origin;
+      }
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+      if (
+        host === 'linko.alaareklam.com' ||
+        host === 'www.linko.alaareklam.com' ||
+        host === 'alaareklam.com' ||
+        host === 'www.alaareklam.com'
+      ) {
+        return parsed.origin;
+      }
+      const appOrigin = parseSafeHttpsOrigin(process.env.APP_URL);
+      if (appOrigin && appOrigin === parsed.origin) return parsed.origin;
+      const mainOrigin = resolveMainSiteUrl().origin;
+      if (mainOrigin && mainOrigin === parsed.origin) return parsed.origin;
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (isProd) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'self' https://alaareklam.com https://www.alaareklam.com",
+        `script-src ${cspScriptSrc}`,
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com data:",
+        "img-src 'self' data: blob: https:",
+        "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://api.cloudinary.com https://res.cloudinary.com https://linko.alaareklam.com https://alaareklam.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
+        "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+        "form-action 'self'",
+      ].join('; ')
+    );
+
+    const corsOrigin = getAllowedCorsOrigin(req);
+    if (corsOrigin && req.path.startsWith('/api/')) {
+      res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+      res.setHeader('Vary', 'Origin');
+    }
     next();
   });
+
   // Live in-memory server & API metrics tracking (Real metrics, no fake data)
   const liveMetrics = {
     totalRequests: 0,
@@ -546,41 +649,83 @@ async function startServer(): Promise<void> {
     const reqContentLength = Number(req.headers['content-length']) || 0;
     liveMetrics.bytesReceived += reqContentLength;
 
-    res.on('finish', () => {
+    let finalized = false;
+    const finalizeMetrics = () => {
+      if (finalized) return;
+      finalized = true;
       liveMetrics.activeRequests = Math.max(0, liveMetrics.activeRequests - 1);
       if (res.statusCode >= 400) {
         liveMetrics.totalErrors += 1;
       }
       const resContentLength = Number(res.getHeader('content-length')) || 0;
       liveMetrics.bytesSent += resContentLength;
-    });
+    };
+    res.on('finish', finalizeMetrics);
+    res.on('close', finalizeMetrics);
 
     next();
   });
 
   app.use(express.json({ limit: '512kb' }));
 
-  // Lightweight in-memory rate limiter for public sensitive verification route
-  const ssoAttemptBuckets = new Map<string, { count: number; resetAt: number }>();
-  const checkSsoRateLimit = (ip: string): boolean => {
-    const now = Date.now();
-    if (ssoAttemptBuckets.size > 5000) {
-      for (const [k, v] of ssoAttemptBuckets) {
-        if (v.resetAt <= now) ssoAttemptBuckets.delete(k);
+  const createRateLimiter = (maxPerMinute: number, maxBuckets = 5000) => {
+    const buckets = new Map<string, { count: number; resetAt: number }>();
+    return (key: string): boolean => {
+      const now = Date.now();
+      if (buckets.size > maxBuckets) {
+        for (const [k, v] of buckets) {
+          if (v.resetAt <= now) buckets.delete(k);
+        }
+        if (buckets.size >= maxBuckets) {
+          const oldest = buckets.keys().next().value;
+          if (oldest) buckets.delete(oldest);
+        }
       }
-    }
-    const existing = ssoAttemptBuckets.get(ip);
-    if (!existing || existing.resetAt <= now) {
-      ssoAttemptBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+      const existing = buckets.get(key);
+      if (!existing || existing.resetAt <= now) {
+        buckets.set(key, { count: 1, resetAt: now + 60_000 });
+        return true;
+      }
+      if (existing.count >= maxPerMinute) {
+        liveMetrics.securityAlertsCount += 1;
+        return false;
+      }
+      existing.count += 1;
       return true;
-    }
-    if (existing.count >= 15) {
-      liveMetrics.securityAlertsCount += 1;
-      return false;
-    }
-    existing.count += 1;
-    return true;
+    };
   };
+
+  const checkSsoRateLimit = createRateLimiter(15);
+  const checkPublicApiRateLimit = createRateLimiter(120);
+  const checkAuthWriteRateLimit = createRateLimiter(45);
+
+  const publicRateLimitMiddleware = (req: Request, res: Response, next: NextFunction) => {
+    const clientIp = (req.ip || req.socket.remoteAddress || 'unknown').slice(0, 64);
+    if (!checkPublicApiRateLimit(clientIp)) {
+      res.status(429).json({ ok: false, error: 'Too many requests. Please slow down.' });
+      return;
+    }
+    next();
+  };
+
+  const authWriteRateLimitMiddleware = (req: AuthedRequest, res: Response, next: NextFunction) => {
+    const key = req.authUid || (req.ip || req.socket.remoteAddress || 'unknown').slice(0, 64);
+    if (!checkAuthWriteRateLimit(key)) {
+      res.status(429).json({ ok: false, error: 'Too many write requests. Please wait a minute.' });
+      return;
+    }
+    next();
+  };
+
+  // Container / Cloud Run lightweight health probe
+  app.get('/healthz', (_req: Request, res: Response) => {
+    res.set({ 'Cache-Control': 'no-store' });
+    res.status(200).json({
+      ok: true,
+      subsiteId: SUBSITE_ID,
+      uptimeSeconds: Math.floor(process.uptime()),
+    });
+  });
 
   // Public non-sensitive health check (used by Main Site HTTPS health checks)
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -596,24 +741,30 @@ async function startServer(): Promise<void> {
   });
 
   // Public Read-Only Niche Templates Catalog (used by Main Site interactive template gallery)
-  app.options(['/api/public/templates', '/api/public/templates/:slug'], (_req: Request, res: Response) => {
-    res
-      .status(204)
-      .set({
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-      })
-      .end();
+  app.options(['/api/public/templates', '/api/public/templates/:slug'], (req: Request, res: Response) => {
+    const corsOrigin = getAllowedCorsOrigin(req);
+    const headers: Record<string, string> = {
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      Vary: 'Origin',
+    };
+    if (corsOrigin) {
+      headers['Access-Control-Allow-Origin'] = corsOrigin;
+    }
+    res.status(204).set(headers).end();
   });
 
+  app.use('/api/public', publicRateLimitMiddleware);
+
   app.get('/api/public/templates', async (req: Request, res: Response) => {
+    const corsOrigin = getAllowedCorsOrigin(req);
     res.set({
-      'Access-Control-Allow-Origin': '*',
+      ...(corsOrigin ? { 'Access-Control-Allow-Origin': corsOrigin } : {}),
+      Vary: 'Origin',
       'Cache-Control': 'public, max-age=60',
     });
 
-    const subsiteOrigin = resolveSubsiteOrigin(req);
+    const subsiteOrigin = resolveSubsiteOrigin(req) || OFFICIAL_ORIGIN;
     const rawCategory = clampString(req.query.category, 64).toLowerCase();
     const rawTemplates = await loadPublishedTemplatesOnServer();
     const allFormatted = rawTemplates.map((tpl, idx) =>
@@ -658,8 +809,10 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/public/templates/:slug', async (req: Request, res: Response) => {
+    const corsOrigin = getAllowedCorsOrigin(req);
     res.set({
-      'Access-Control-Allow-Origin': '*',
+      ...(corsOrigin ? { 'Access-Control-Allow-Origin': corsOrigin } : {}),
+      Vary: 'Origin',
       'Cache-Control': 'public, max-age=60',
     });
 
@@ -669,7 +822,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const subsiteOrigin = resolveSubsiteOrigin(req);
+    const subsiteOrigin = resolveSubsiteOrigin(req) || OFFICIAL_ORIGIN;
     const rawTemplates = await loadPublishedTemplatesOnServer();
     const idx = rawTemplates.findIndex((tpl) => sanitizeTemplateSlug(tpl.id) === slug);
     if (idx === -1) {
@@ -686,7 +839,7 @@ async function startServer(): Promise<void> {
   });
 
   // Lightweight privacy-safe visitor country detection from edge/proxy headers (no IP logging)
-  app.get('/api/geo', (req: Request, res: Response) => {
+  app.get('/api/geo', publicRateLimitMiddleware, (req: Request, res: Response) => {
     res.set({
       'Cache-Control': 'no-store',
     });
@@ -870,6 +1023,7 @@ async function startServer(): Promise<void> {
     'downloads',
     'api',
     'c',
+    'healthz',
     'favicon.ico',
     'manifest.json',
     'robots.txt',
@@ -886,27 +1040,70 @@ async function startServer(): Promise<void> {
       .replace(/'/g, '&#39;');
   };
 
-  const getPublicRequestOrigin = (req: Request): string => {
-    const forwardedHost = clampString(req.headers['x-forwarded-host'] || req.headers.host, 200)
+  const DOMAIN_ALLOWLIST_TTL_MS = 5 * 60_000;
+  const verifiedCustomDomainCache = new Map<string, { at: number; active: boolean }>();
+
+  const isVerifiedCustomDomainHost = async (hostname: string): Promise<boolean> => {
+    const cleanHost = hostname.trim().toLowerCase().replace(/\.$/, '');
+    if (!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(cleanHost) || cleanHost.length > 120) {
+      return false;
+    }
+    const now = Date.now();
+    const cached = verifiedCustomDomainCache.get(cleanHost);
+    if (cached && now - cached.at < DOMAIN_ALLOWLIST_TTL_MS) {
+      return cached.active;
+    }
+    try {
+      const snap = await adminDb.collection('custom_domains').doc(cleanHost).get();
+      const active = Boolean(snap.exists && snap.data()?.isActive === true);
+      if (verifiedCustomDomainCache.size > 500) {
+        for (const [k, v] of verifiedCustomDomainCache) {
+          if (now - v.at >= DOMAIN_ALLOWLIST_TTL_MS) verifiedCustomDomainCache.delete(k);
+        }
+        if (verifiedCustomDomainCache.size >= 500) {
+          const oldest = verifiedCustomDomainCache.keys().next().value;
+          if (oldest) verifiedCustomDomainCache.delete(oldest);
+        }
+      }
+      verifiedCustomDomainCache.set(cleanHost, { at: now, active });
+      return active;
+    } catch {
+      return false;
+    }
+  };
+
+  const getPublicRequestOrigin = async (req: Request): Promise<string> => {
+    const rawHostHeader = clampString(req.headers['x-forwarded-host'] || req.headers.host, 200)
       .split(',')[0]
       .trim();
     const forwardedProtoRaw = clampString(req.headers['x-forwarded-proto'], 30)
       .split(',')[0]
       .trim()
       .toLowerCase();
-    if (forwardedHost && !/[\/\\@\s]/.test(forwardedHost)) {
-      const isLocal = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(forwardedHost);
-      const proto = isLocal ? (forwardedProtoRaw === 'https' ? 'https' : 'http') : 'https';
-      try {
-        const parsed = new URL(`${proto}://${forwardedHost}`);
-        return parsed.origin;
-      } catch {
-        // Fall through
+
+    if (rawHostHeader && !/[\/\\@\s]/.test(rawHostHeader)) {
+      const isLocal = !isProd && /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(rawHostHeader);
+      if (isLocal) {
+        const proto = forwardedProtoRaw === 'https' ? 'https' : 'http';
+        try {
+          return new URL(`${proto}://${rawHostHeader}`).origin;
+        } catch {
+          // fall through
+        }
+      }
+      const cleanHostname = rawHostHeader.replace(/:\d+$/, '').toLowerCase();
+      if (
+        isStaticTrustedSubsiteHost(cleanHostname) ||
+        (await isVerifiedCustomDomainHost(cleanHostname))
+      ) {
+        const parsed = parseSafeHttpsOrigin(`https://${cleanHostname}`);
+        if (parsed) return parsed;
       }
     }
+
     const fromEnv = parseSafeHttpsOrigin(process.env.APP_URL);
     if (fromEnv) return fromEnv;
-    return 'https://linkin1.me';
+    return OFFICIAL_ORIGIN;
   };
 
   const NFC_CARD_CACHE_TTL_MS = 120_000;
@@ -924,15 +1121,10 @@ async function startServer(): Promise<void> {
     if (cached && Date.now() - cached.at < NFC_CARD_CACHE_TTL_MS) {
       return cached.slug;
     }
-    const restBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents`;
     try {
-      const res = await fetch(`${restBase}/cards/${encodeURIComponent(cardId)}`, {
-        method: 'GET',
-        signal: AbortSignal.timeout(4000),
-      });
-      if (!res.ok) return '';
-      const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
-      const data = decodeRestFields(json.fields);
+      const snap = await adminDb.collection('cards').doc(cardId).get();
+      if (!snap.exists) return '';
+      const data = snap.data() || {};
       const slug = data.isActivated === true ? sanitizePublicSlugParam(data.linkedSlug) : '';
       if (nfcCardSlugCache.size > 500) {
         const now = Date.now();
@@ -1259,7 +1451,7 @@ async function startServer(): Promise<void> {
     }
     let output = html;
     if (snapshot.state === 'ok' && output.includes('</head>')) {
-      const origin = getPublicRequestOrigin(req);
+      const origin = await getPublicRequestOrigin(req);
       const displayName = (typeof snapshot.profile.displayName === 'string' && snapshot.profile.displayName.trim()) || snapshot.slug;
       const tagline = typeof snapshot.profile.tagline === 'string' ? snapshot.profile.tagline.trim() : '';
       const bio = typeof snapshot.profile.bio === 'string' ? snapshot.profile.bio.trim() : '';
@@ -1392,9 +1584,10 @@ async function startServer(): Promise<void> {
       try {
         const parsed = new URL(raw.trim());
         const host = parsed.hostname.toLowerCase();
-        const ownHost = new URL(getPublicRequestOrigin(req)).hostname.toLowerCase();
+        const ownHost = new URL(await getPublicRequestOrigin(req)).hostname.toLowerCase();
         const allowedHosts = new Set([
           ownHost,
+          'linko.alaareklam.com',
           'res.cloudinary.com',
           'images.unsplash.com',
           'firebasestorage.googleapis.com',
@@ -1411,6 +1604,138 @@ async function startServer(): Promise<void> {
     }
     res.status(404).end();
   });
+
+  // PII-free Public NFC Card lookup (replaces direct client Firestore get on /cards/{cardId})
+  app.get('/api/public/cards/:cardId', async (req: Request, res: Response) => {
+    const cardId = sanitizeNfcCardIdParam(req.params.cardId);
+    if (!cardId) {
+      res.status(400).json({ ok: false, error: 'Invalid cardId.' });
+      return;
+    }
+    try {
+      const snap = await adminDb.collection('cards').doc(cardId).get();
+      if (!snap.exists) {
+        res.set({ 'Cache-Control': 'no-store' });
+        res.status(404).json({ ok: false, error: 'Card not found.' });
+        return;
+      }
+      const data = snap.data() || {};
+      const isActivated = data.isActivated === true;
+      const linkedSlug = isActivated ? sanitizePublicSlugParam(data.linkedSlug) : '';
+      res.set({
+        'Cache-Control': isActivated
+          ? 'public, max-age=60, s-maxage=120, stale-while-revalidate=300'
+          : 'no-store',
+      });
+      res.status(200).json({
+        ok: true,
+        cardId: snap.id,
+        isActivated,
+        linkedSlug,
+      });
+    } catch {
+      res.status(503).json({ ok: false, error: 'Unable to resolve NFC card.' });
+    }
+  });
+
+  // Verified Owner Tap-to-Activate NFC Card Binding (checks active tenant + ownership + optional activation code)
+  app.post(
+    '/api/cards/activate',
+    requireVerifiedUser,
+    authWriteRateLimitMiddleware,
+    async (req: AuthedRequest, res: Response) => {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const cardId = sanitizeNfcCardIdParam(body.cardId);
+      const slug = sanitizePublicSlugParam(body.slug);
+      const submittedActivationCode = clampString(body.activationCode, 64);
+
+      if (!cardId || !slug) {
+        res.status(400).json({ ok: false, error: 'Invalid cardId or slug.' });
+        return;
+      }
+
+      try {
+        const result = await adminDb.runTransaction(async (tx) => {
+          const cardRef = adminDb.collection('cards').doc(cardId);
+          const profileRef = adminDb.collection('public_profiles').doc(slug);
+          const [cardSnap, profileSnap] = await Promise.all([tx.get(cardRef), tx.get(profileRef)]);
+
+          if (!cardSnap.exists) {
+            return { status: 404, error: 'NFC card not found.' };
+          }
+          const cardData = cardSnap.data() || {};
+          if (cardData.isActivated === true) {
+            return { status: 409, error: 'This NFC card is already activated.' };
+          }
+
+          if (typeof cardData.activationCode === 'string' && cardData.activationCode.trim()) {
+            const expectedBuf = Buffer.from(cardData.activationCode.trim(), 'utf8');
+            const providedBuf = Buffer.from(submittedActivationCode, 'utf8');
+            if (
+              expectedBuf.length !== providedBuf.length ||
+              !crypto.timingSafeEqual(expectedBuf, providedBuf)
+            ) {
+              return { status: 403, error: 'Invalid NFC card activation code.' };
+            }
+          }
+
+          if (!profileSnap.exists) {
+            return { status: 404, error: 'Target bio profile not found.' };
+          }
+          const profileData = profileSnap.data() || {};
+          const ownerUid = String(profileData.ownerUid || '');
+          const tenantId = String(profileData.tenantId || '');
+
+          if (!req.isMaster && ownerUid !== req.authUid) {
+            return { status: 403, error: 'You do not own this bio profile.' };
+          }
+
+          if (!tenantId || !/^[a-zA-Z0-9_-]{1,128}$/.test(tenantId)) {
+            return { status: 400, error: 'Profile is missing a valid tenant link.' };
+          }
+
+          const tenantRef = adminDb.collection('tenants').doc(tenantId);
+          const tenantSnap = await tx.get(tenantRef);
+          if (!tenantSnap.exists) {
+            return { status: 404, error: 'Tenant record not found.' };
+          }
+          const tenantData = tenantSnap.data() || {};
+          if (!req.isMaster && String(tenantData.ownerUid || '') !== req.authUid) {
+            return { status: 403, error: 'You do not own this tenant.' };
+          }
+
+          const expiryTs = tenantData.expiresAt as Timestamp | undefined;
+          const expiryMs = expiryTs && typeof expiryTs.toMillis === 'function' ? expiryTs.toMillis() : 0;
+          const tenantActive =
+            (tenantData.status === 'active' || tenantData.status === 'trial') && expiryMs > Date.now();
+          if (!tenantActive) {
+            return { status: 403, error: 'Active or trial subscription required to activate NFC card.' };
+          }
+
+          tx.update(cardRef, {
+            isActivated: true,
+            linkedSlug: slug,
+            ownerUid,
+            tenantId,
+            activatedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+
+          return { status: 200, linkedSlug: slug, tenantId };
+        });
+
+        if (result.status !== 200) {
+          res.status(result.status).json({ ok: false, error: result.error });
+          return;
+        }
+
+        nfcCardSlugCache.set(cardId, { at: Date.now(), slug });
+        res.status(200).json({ ok: true, cardId, linkedSlug: slug });
+      } catch {
+        res.status(500).json({ ok: false, error: 'Failed to activate NFC card.' });
+      }
+    }
+  );
 
   // Direct server-side vCard (.vcf) download for reliable iOS Safari / WhatsApp in-app / NFC contact saving
   app.get('/api/public/vcard/:slug', async (req: Request, res: Response) => {
@@ -1430,7 +1755,7 @@ async function startServer(): Promise<void> {
       res.status(502).json({ error: 'Upstream error' });
       return;
     }
-    const origin = getPublicRequestOrigin(req);
+    const origin = await getPublicRequestOrigin(req);
     const vcard = buildServerVCardString(snapshot.slug, snapshot.profile, snapshot.links, origin);
     const safeFilename = `${snapshot.slug}_contact.vcf`;
     res.set({
@@ -1478,13 +1803,13 @@ async function startServer(): Promise<void> {
     return (
       host === 'localhost' ||
       host === '127.0.0.1' ||
-      host === 'linkin1.me' ||
-      host.endsWith('.linkin1.me') ||
+      host === 'linko.alaareklam.com' ||
+      host.endsWith('.alaareklam.com') ||
       host.endsWith('.run.app')
     );
   };
 
-  const getPasskeyRpAndOrigin = (req: Request): { rpID: string; origin: string } => {
+  const getPasskeyRpAndOrigin = async (req: Request): Promise<{ rpID: string; origin: string }> => {
     const appOrigin = parseSafeHttpsOrigin(process.env.APP_URL);
     if (appOrigin) {
       const parsedApp = new URL(appOrigin);
@@ -1507,13 +1832,13 @@ async function startServer(): Promise<void> {
       }
     }
 
-    const fallback = getPublicRequestOrigin(req);
+    const fallback = await getPublicRequestOrigin(req);
     const parsedFallback = new URL(fallback);
     if (ALLOWED_PASSKEY_ORIGINS.has(parsedFallback.origin) || isAllowedPasskeyHost(parsedFallback.hostname)) {
       return { rpID: parsedFallback.hostname, origin: parsedFallback.origin };
     }
 
-    return { rpID: 'linkin1.me', origin: 'https://linkin1.me' };
+    return { rpID: 'linko.alaareklam.com', origin: OFFICIAL_ORIGIN };
   };
 
   const sanitizePasskeyEmail = (raw: unknown): string => {
@@ -1566,7 +1891,7 @@ async function startServer(): Promise<void> {
 
   app.post('/api/auth/passkey/register/options', requireVerifiedUser, async (req: AuthedRequest, res: Response) => {
     try {
-      const { rpID } = getPasskeyRpAndOrigin(req);
+      const { rpID } = await getPasskeyRpAndOrigin(req);
       const uid = req.authUid!;
       const email = req.authEmail!;
 
@@ -1650,7 +1975,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const { rpID, origin } = getPasskeyRpAndOrigin(req);
+      const { rpID, origin } = await getPasskeyRpAndOrigin(req);
       const verification = await verifyRegistrationResponse({
         response: credential as Parameters<typeof verifyRegistrationResponse>[0]['response'],
         expectedChallenge: String(ch.challenge),
@@ -1700,7 +2025,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const { rpID } = getPasskeyRpAndOrigin(req);
+      const { rpID } = await getPasskeyRpAndOrigin(req);
       const snap = await adminDb
         .collection('webauthn_passkeys')
         .where('email', '==', email)
@@ -1712,21 +2037,26 @@ async function startServer(): Promise<void> {
         return !data.rpID || data.rpID === rpID;
       });
 
-      if (matching.length === 0) {
-        res.status(400).json({
-          ok: false,
-          error: 'Unable to start passkey sign-in for this account. Please continue with Google or email and password.',
-        });
-        return;
-      }
-
-      const allowCredentials = matching.map((d) => {
-        const data = d.data() || {};
-        return {
-          id: d.id,
-          transports: Array.isArray(data.transports) ? data.transports : undefined,
-        };
-      });
+      // Prevent email enumeration: always return uniform WebAuthn options structure even when no passkey exists
+      const allowCredentials =
+        matching.length > 0
+          ? matching.map((d) => {
+              const data = d.data() || {};
+              return {
+                id: d.id,
+                transports: Array.isArray(data.transports) ? data.transports : undefined,
+              };
+            })
+          : [
+              {
+                id: crypto
+                  .createHmac('sha256', rpID)
+                  .update(email)
+                  .digest('base64url')
+                  .slice(0, 43),
+                transports: ['internal'] as ('internal')[],
+              },
+            ];
 
       const options = await generateAuthenticationOptions({
         rpID,
@@ -1799,7 +2129,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const { rpID, origin } = getPasskeyRpAndOrigin(req);
+      const { rpID, origin } = await getPasskeyRpAndOrigin(req);
       const verification = await verifyAuthenticationResponse({
         response: assertion as Parameters<typeof verifyAuthenticationResponse>[0]['response'],
         expectedChallenge: String(ch.challenge),
@@ -1883,8 +2213,9 @@ async function startServer(): Promise<void> {
         'custom_domains',
         'tenants',
         'renewal_requests',
+        'domain_requests',
         'invoices',
-        'nfc_cards',
+        'cards',
         'audit_logs',
       ];
 
@@ -1953,7 +2284,7 @@ async function startServer(): Promise<void> {
     let firestoreStatus: 'operational' | 'degraded' | 'down' = 'operational';
     let firestoreError: string | null = null;
     try {
-      await adminDb.collection('platform_settings').doc('general').get();
+      await adminDb.collection('platform_settings').doc('global').get();
       firestoreLatencyMs = Date.now() - fsPingStart;
     } catch (err: unknown) {
       firestoreLatencyMs = Date.now() - fsPingStart;
@@ -2077,9 +2408,9 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // 3. Verified User / Master: Operational Event -> POST {MAIN_SITE_URL}/api/subsites/event
+  // 3. Master Admin: Operational Event -> POST {MAIN_SITE_URL}/api/subsites/event
   // Body: { type, eventId, title, message } — strictly allowlisted types, zero PII
-  app.post('/api/subsites/event', requireVerifiedUser, async (req: AuthedRequest, res: Response) => {
+  app.post('/api/subsites/event', requireMasterAdmin, authWriteRateLimitMiddleware, async (req: AuthedRequest, res: Response) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const rawType = clampString(body.type, 40) as AllowedEventType;
     if (!ALLOWED_EVENT_TYPES.has(rawType)) {
@@ -2117,9 +2448,9 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // 4. Verified User / Master: Sync Order -> POST {MAIN_SITE_URL}/api/subsites/sync-order
+  // 4. Master Admin: Sync Order -> POST {MAIN_SITE_URL}/api/subsites/sync-order
   // Body: { subsiteOrderId, subsiteOrigin, subsiteName, currency, notes, customer, items }
-  app.post('/api/subsites/sync-order', requireVerifiedUser, async (req: AuthedRequest, res: Response) => {
+  app.post('/api/subsites/sync-order', requireMasterAdmin, authWriteRateLimitMiddleware, async (req: AuthedRequest, res: Response) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const subsiteOrderId = clampString(body.subsiteOrderId, 128);
     if (!subsiteOrderId) {
@@ -2203,6 +2534,7 @@ async function startServer(): Promise<void> {
   app.post(
     '/api/v1/saas/renew-subscription',
     requireVerifiedUser,
+    authWriteRateLimitMiddleware,
     async (req: AuthedRequest, res: Response) => {
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
       const plan = clampString(body.plan, 16);
@@ -2223,8 +2555,8 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      // Verify tenant ownership on server (non-master users may only renew their own tenant)
-      if (!req.isMaster && tenantId !== req.authUid) {
+      // Always verify actual Firestore ownerUid on server (even if tenantId === req.authUid, in case ownership was transferred)
+      if (!req.isMaster) {
         try {
           const tenantSnap = await adminDb.collection('tenants').doc(tenantId).get();
           if (!tenantSnap.exists) {
@@ -2330,7 +2662,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      // Verify caller owns this tenant (or is Master Admin) before hitting upstream or updating Firestore
+      // Verify caller owns this tenant by ownerUid (or is Master Admin) before hitting upstream or updating Firestore
       let tenantData: Record<string, unknown> = {};
       const tenantRef = adminDb.collection('tenants').doc(tenantId);
       try {
@@ -2340,7 +2672,7 @@ async function startServer(): Promise<void> {
           return;
         }
         tenantData = (tenantSnap.data() || {}) as Record<string, unknown>;
-        if (!req.isMaster && String(tenantData.ownerUid || '') !== req.authUid && tenantId !== req.authUid) {
+        if (!req.isMaster && String(tenantData.ownerUid || '') !== req.authUid) {
           res.status(403).json({ ok: false, error: 'Forbidden: you do not own this tenant.' });
           return;
         }
@@ -2505,6 +2837,16 @@ async function startServer(): Promise<void> {
         updatedTenant,
       };
 
+      if (subscriptionStatusCache.size >= 1000) {
+        for (const [k, v] of subscriptionStatusCache) {
+          if (now - v.at >= SUBSCRIPTION_STATUS_CACHE_TTL_MS) subscriptionStatusCache.delete(k);
+        }
+        if (subscriptionStatusCache.size >= 1000) {
+          const oldestKey = subscriptionStatusCache.keys().next().value;
+          if (oldestKey) subscriptionStatusCache.delete(oldestKey);
+        }
+      }
+
       subscriptionStatusCache.set(tenantId, {
         at: now,
         lastUpstreamAt: now,
@@ -2531,7 +2873,7 @@ async function startServer(): Promise<void> {
     }
 
     const slug = clampString(body.slug, 64).replace(/[^a-zA-Z0-9_-]/g, '');
-    const targetOrigin = parseSafeHttpsOrigin(process.env.APP_URL);
+    const targetOrigin = resolveSubsiteOrigin(req) || OFFICIAL_ORIGIN;
     const payload: Record<string, unknown> = {
       code,
       ...(slug ? { slug } : {}),
@@ -2573,6 +2915,36 @@ async function startServer(): Promise<void> {
     }
 
     try {
+      const ssoEmail =
+        typeof userObj?.email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userObj.email.trim())
+          ? userObj.email.trim().slice(0, 160)
+          : '';
+      const ssoDisplayName =
+        typeof userObj?.displayName === 'string' && userObj.displayName.trim()
+          ? userObj.displayName.trim().slice(0, 80)
+          : typeof userObj?.name === 'string' && userObj.name.trim()
+            ? userObj.name.trim().slice(0, 80)
+            : '';
+
+      try {
+        const existingUser = await adminAuth.getUser(uid);
+        if (!existingUser.emailVerified && userObj?.emailVerified === true) {
+          await adminAuth.updateUser(uid, { emailVerified: true });
+        }
+      } catch (lookupErr) {
+        const lookupCode = (lookupErr as { code?: string })?.code || '';
+        if (lookupCode === 'auth/user-not-found') {
+          await adminAuth.createUser({
+            uid,
+            ...(ssoEmail ? { email: ssoEmail } : {}),
+            emailVerified: true,
+            ...(ssoDisplayName ? { displayName: ssoDisplayName } : {}),
+          });
+        } else if (lookupCode !== 'auth/insufficient-permission') {
+          throw lookupErr;
+        }
+      }
+
       const customToken = await adminAuth.createCustomToken(uid);
       res.status(200).json({ customToken });
     } catch (tokenErr) {
@@ -2601,7 +2973,7 @@ async function startServer(): Promise<void> {
       appType: 'custom',
     });
 
-    app.use(['/assets/templates', '/assets/aistudio'], (req: Request, res: Response, next: NextFunction) => {
+    app.use('/assets/templates', (req: Request, res: Response, next: NextFunction) => {
       if (req.method === 'GET' && /\.(webp|avif|png|jpe?g|svg|ico)$/i.test(req.path)) {
         res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
       }
@@ -2626,7 +2998,7 @@ async function startServer(): Promise<void> {
           htmlRelPath = 'public-view/index.html';
         }
 
-        const templatePath = path.resolve(__dirname, htmlRelPath);
+        const templatePath = path.resolve(PROJECT_ROOT, htmlRelPath);
         const rawHtml = await fs.promises.readFile(templatePath, 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
         const { html: finalHtml, preloaded, state } = await injectPreloadedProfileHtml(transformed, req);
@@ -2650,7 +3022,7 @@ async function startServer(): Promise<void> {
       }
     });
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = path.resolve(PROJECT_ROOT, 'dist');
     // Serve precompressed Brotli/Gzip JS & CSS assets generated at build time
     app.use('/assets', (req: Request, res: Response, next: NextFunction) => {
       if ((req.method !== 'GET' && req.method !== 'HEAD') || !/\.(js|css)$/i.test(req.path)) {
@@ -2692,8 +3064,7 @@ async function startServer(): Promise<void> {
             res.setHeader('Cache-Control', 'no-cache');
           } else if (
             normalized.includes('/dist/assets/') &&
-            !normalized.includes('/assets/templates/') &&
-            !normalized.includes('/assets/aistudio/')
+            !normalized.includes('/assets/templates/')
           ) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else if (/\.(webp|avif|png|jpe?g|gif|svg|ico|woff2?)$/i.test(normalized)) {

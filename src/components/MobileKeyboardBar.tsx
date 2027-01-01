@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Check } from 'lucide-react';
+import { AppLang, pickLang } from '../utils/i18n';
 
 const FOCUSABLE_FIELD_SELECTOR =
   'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]):not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])';
@@ -45,14 +46,16 @@ export const MobileKeyboardBar: React.FC = () => {
   const [fieldIndex, setFieldIndex] = useState(0);
   const [fieldTotal, setFieldTotal] = useState(0);
   const [bottomOffset, setBottomOffset] = useState(0);
-  const [isAr, setIsAr] = useState(true);
+  const [lang, setLang] = useState<AppLang>('ar');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const syncLang = () => {
-      const lang = (document.documentElement.lang || '').toLowerCase();
-      setIsAr(lang === '' || lang.startsWith('ar'));
+      const htmlLang = (document.documentElement.lang || '').toLowerCase();
+      if (htmlLang.startsWith('tr')) setLang('tr');
+      else if (htmlLang.startsWith('en')) setLang('en');
+      else setLang('ar');
     };
 
     const updateViewportOffset = () => {
@@ -132,28 +135,28 @@ export const MobileKeyboardBar: React.FC = () => {
         paddingBottom: bottomOffset > 0 ? '0.5rem' : 'calc(0.5rem + env(safe-area-inset-bottom, 0px))',
       }}
       role="toolbar"
-      aria-label={isAr ? 'شريط التنقل بين الحقول' : 'Form field navigation'}
+      aria-label={pickLang(lang, 'شريط التنقل بين الحقول', 'Form field navigation', 'Form alanları gezinme çubuğu')}
     >
       <div className="flex items-center gap-1.5">
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => moveFocus(-1)}
-          aria-label={isAr ? 'الحقل السابق' : 'Previous field'}
+          aria-label={pickLang(lang, 'الحقل السابق', 'Previous field', 'Önceki alan')}
           className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer active:scale-95"
         >
           <ChevronUp className="w-3.5 h-3.5" />
-          <span>{isAr ? 'السابق' : 'Prev'}</span>
+          <span>{pickLang(lang, 'السابق', 'Prev', 'Önceki')}</span>
         </button>
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => moveFocus(1)}
-          aria-label={isAr ? 'الحقل التالي' : 'Next field'}
+          aria-label={pickLang(lang, 'الحقل التالي', 'Next field', 'Sonraki alan')}
           className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer active:scale-95"
         >
           <ChevronDown className="w-3.5 h-3.5" />
-          <span>{isAr ? 'التالي' : 'Next'}</span>
+          <span>{pickLang(lang, 'التالي', 'Next', 'Sonraki')}</span>
         </button>
       </div>
 
@@ -168,7 +171,7 @@ export const MobileKeyboardBar: React.FC = () => {
         className="px-3.5 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer active:scale-95"
       >
         <Check className="w-3.5 h-3.5" />
-        <span>{isAr ? 'تم' : 'Done'}</span>
+        <span>{pickLang(lang, 'تم', 'Done', 'Bitti')}</span>
       </button>
     </div>
   );

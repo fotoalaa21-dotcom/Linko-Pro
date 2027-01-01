@@ -441,7 +441,7 @@ export const MobilePreviewMockup: React.FC<MobilePreviewMockupProps> = ({
               >
                 <Sparkles className="w-2.5 h-2.5" />
               </span>
-              <span className="text-[9px] font-bold truncate opacity-75">Linko pro</span>
+              <span className="text-[9px] font-bold truncate opacity-75">Linko Pro</span>
             </div>
             <span className="text-[9px] font-bold opacity-70 flex items-center gap-1 shrink-0">
               <Nfc className="w-3 h-3" />

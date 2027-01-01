@@ -202,6 +202,13 @@ export interface PublicProfileDoc {
   nfcMode?: NfcTapMode;
   nfcCardStyle?: NfcCardStyle;
   hideBranding?: boolean;
+  enablePageSearch?: boolean;
+  showDesktopQr?: boolean;
+  faviconUrl?: string;
+  enablePwaInstall?: boolean;
+  publicDefaultLang?: 'ar' | 'en' | 'tr';
+  publicAdditionalLangs?: ('ar' | 'en' | 'tr')[];
+  showPublicLangSwitcher?: boolean;
   customDomain?: string;
   customDomainStatus?: CustomDomainStatus;
   createdAt?: Timestamp;
@@ -316,6 +323,35 @@ export interface RenewalRequestDoc {
   updatedAt?: Timestamp;
 }
 
+export interface TenantBillingProfileDoc {
+  isCorporate: boolean;
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email: string;
+  country: string;
+  city: string;
+  district: string;
+  addressLine: string;
+  companyName: string;
+  taxOffice: string;
+  taxNumber: string;
+  updatedAt?: Timestamp;
+}
+
+export interface DomainRequestDoc {
+  id: string;
+  tenantId: string;
+  ownerUid: string;
+  ownerEmail: string;
+  slug: string;
+  domain: string;
+  requestStatus: 'pending' | 'approved' | 'rejected';
+  adminReply: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 export interface AuditLogDoc {
   id: string;
   actorUid: string;
@@ -399,7 +435,7 @@ export const DEFAULT_PLAN_FEATURE_FLAGS: PlanFeatureFlagsConfig = {
 };
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsDoc = {
-  siteName: 'Linko pro',
+  siteName: 'Linko Pro',
   trialDays: 7,
   announcement: '',
   enableServicesGlobal: true,
@@ -424,13 +460,13 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsDoc = {
       popular: false,
       featuresAr: [
         'صفحة روابط ذكية وبطاقة vCard فورية',
-        'رابط مخصص linkinpro.me/@slug',
+        'رابط مخصص linko.alaareklam.com/@slug',
         'كود QR قابل للتحميل والطباعة',
         'تخصيص الألوان والقوالب الأساسية',
       ],
       featuresEn: [
         'Smart Bio page + 1-tap vCard contact card',
-        'Custom linkinpro.me/@slug address',
+        'Custom linko.alaareklam.com/@slug address',
         'Downloadable printable QR code',
         'Core themes & color customization',
       ],
@@ -798,7 +834,7 @@ export async function savePlatformSettings(
 
   try {
     await setDoc(doc(db, 'platform_settings', 'global'), {
-      siteName: clampStr(formatBrandDisplayName(settings.siteName, 'Linko pro'), 80),
+      siteName: clampStr(formatBrandDisplayName(settings.siteName, 'Linko Pro'), 80),
       trialDays: Math.min(60, Math.max(1, Math.round(settings.trialDays || 7))),
       announcement: clampStr(settings.announcement, 300),
       plans: settings.plans.slice(0, 6),
@@ -888,7 +924,9 @@ export async function createTrialTenant(
   }
 
   const tenantId = user.uid;
-  const expiresAtTs = Timestamp.fromMillis(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const settings = await fetchPlatformSettings().catch(() => DEFAULT_PLATFORM_SETTINGS);
+  const trialDays = Math.min(60, Math.max(1, Math.round(Number(settings.trialDays) || 7)));
+  const expiresAtTs = Timestamp.fromMillis(Date.now() + trialDays * 24 * 60 * 60 * 1000);
   const userEmail = clampStr(user.email, 160);
 
   const safeLayout: LayoutStyle = ALLOWED_LAYOUT_STYLES.includes(input.layoutStyle as LayoutStyle)
@@ -1561,10 +1599,11 @@ export async function resolveSlugFromCustomDomain(rawHostname: string): Promise<
   if (
     cleanHost === 'localhost' ||
     cleanHost.endsWith('.localhost') ||
+    cleanHost === 'linko.alaareklam.com' ||
+    cleanHost.endsWith('.alaareklam.com') ||
     cleanHost.endsWith('.run.app') ||
     cleanHost.endsWith('.web.app') ||
-    cleanHost.endsWith('.firebaseapp.com') ||
-    cleanHost.endsWith('.aistudio.google.com')
+    cleanHost.endsWith('.firebaseapp.com')
   ) {
     return null;
   }
@@ -2205,6 +2244,26 @@ export async function saveWorkspaceProfileAndLinks(
       nfcMode: clampStr(nextProfile.nfcMode || 'bio_page', 24),
       nfcCardStyle: clampStr(nextProfile.nfcCardStyle || 'obsidian_gold', 24),
       hideBranding: Boolean(nextProfile.hideBranding),
+      enablePageSearch: Boolean(nextProfile.enablePageSearch),
+      showDesktopQr: Boolean(nextProfile.showDesktopQr),
+      faviconUrl:
+        typeof nextProfile.faviconUrl === 'string' &&
+        (nextProfile.faviconUrl === '' ||
+          (nextProfile.faviconUrl.startsWith('http') && nextProfile.faviconUrl.length <= 600) ||
+          (nextProfile.faviconUrl.startsWith('data:image/') && nextProfile.faviconUrl.length <= 16000))
+          ? nextProfile.faviconUrl
+          : '',
+      enablePwaInstall: Boolean(nextProfile.enablePwaInstall),
+      publicDefaultLang:
+        nextProfile.publicDefaultLang === 'en' || nextProfile.publicDefaultLang === 'tr'
+          ? nextProfile.publicDefaultLang
+          : 'ar',
+      publicAdditionalLangs: Array.isArray(nextProfile.publicAdditionalLangs)
+        ? nextProfile.publicAdditionalLangs
+            .filter((code): code is 'ar' | 'en' | 'tr' => code === 'ar' || code === 'en' || code === 'tr')
+            .slice(0, 3)
+        : [],
+      showPublicLangSwitcher: Boolean(nextProfile.showPublicLangSwitcher),
       updatedAt: serverTimestamp(),
     });
 
@@ -2230,7 +2289,7 @@ export async function saveWorkspaceProfileAndLinks(
       const safeId = link.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || makeSafeDocId('lnk');
       nextIds.add(safeId);
       const ref = doc(db, 'public_profiles', slug, 'links', safeId);
-      const safeUrl = clampStr(sanitizeHref(link.url) || 'https://linkinpro.me', 500);
+      const safeUrl = clampStr(sanitizeHref(link.url) || 'https://linko.alaareklam.com', 500);
       const safeTitle = clampStr(link.title || 'رابط جديد', 100);
 
       if (existingSet.has(safeId)) {
@@ -2332,6 +2391,209 @@ export async function fetchMyRenewalRequests(uid: string): Promise<RenewalReques
       .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchTenantBillingProfile(
+  tenantId: string
+): Promise<TenantBillingProfileDoc | null> {
+  const safeTenantId = (tenantId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeTenantId) return null;
+  const path = `tenants/${safeTenantId}/private/billing_profile`;
+  try {
+    const snap = await getDoc(doc(db, 'tenants', safeTenantId, 'private', 'billing_profile'));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Partial<TenantBillingProfileDoc>;
+    return {
+      isCorporate: Boolean(data.isCorporate),
+      firstName: clampStr(data.firstName || '', 80),
+      lastName: clampStr(data.lastName || '', 80),
+      phone: clampStr(data.phone || '', 40),
+      email: clampStr(data.email || '', 160),
+      country: clampStr(data.country || 'TR', 80),
+      city: clampStr(data.city || '', 80),
+      district: clampStr(data.district || '', 80),
+      addressLine: clampStr(data.addressLine || '', 300),
+      companyName: clampStr(data.companyName || '', 140),
+      taxOffice: clampStr(data.taxOffice || '', 120),
+      taxNumber: clampStr(data.taxNumber || '', 60),
+      updatedAt: data.updatedAt,
+    };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) return null;
+    throw error;
+  }
+}
+
+export async function saveTenantBillingProfile(
+  tenantId: string,
+  profile: Omit<TenantBillingProfileDoc, 'updatedAt'>
+): Promise<void> {
+  const safeTenantId = (tenantId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeTenantId) throw new Error('INVALID_TENANT_ID');
+  const path = `tenants/${safeTenantId}/private/billing_profile`;
+  try {
+    await setDoc(doc(db, 'tenants', safeTenantId, 'private', 'billing_profile'), {
+      isCorporate: Boolean(profile.isCorporate),
+      firstName: clampStr(profile.firstName, 80),
+      lastName: clampStr(profile.lastName, 80),
+      phone: clampStr(profile.phone, 40),
+      email: clampStr(profile.email, 160),
+      country: clampStr(profile.country, 80),
+      city: clampStr(profile.city, 80),
+      district: clampStr(profile.district, 80),
+      addressLine: clampStr(profile.addressLine, 300),
+      companyName: clampStr(profile.companyName, 140),
+      taxOffice: clampStr(profile.taxOffice, 120),
+      taxNumber: clampStr(profile.taxNumber, 60),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function createDomainBindingRequest(
+  tenant: TenantDoc,
+  rawDomain: string
+): Promise<string> {
+  const cleanDomain = normalizeDomainInput(rawDomain);
+  if (!cleanDomain) throw new Error('INVALID_DOMAIN');
+  const reqId = makeSafeDocId('dom');
+  const path = `domain_requests/${reqId}`;
+  try {
+    await setDoc(doc(db, 'domain_requests', reqId), {
+      tenantId: tenant.id,
+      ownerUid: tenant.ownerUid,
+      ownerEmail: clampStr(tenant.ownerEmail, 160),
+      slug: tenant.slug,
+      domain: cleanDomain,
+      requestStatus: 'pending',
+      adminReply: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return reqId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchMyDomainRequests(uid: string): Promise<DomainRequestDoc[]> {
+  const path = 'domain_requests';
+  try {
+    const q = query(collection(db, 'domain_requests'), where('ownerUid', '==', uid), limit(20));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<DomainRequestDoc, 'id'>) }))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    if (isPermissionDeniedError(error)) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllDomainRequestsAsMaster(): Promise<DomainRequestDoc[]> {
+  const path = 'domain_requests';
+  try {
+    const snap = await getDocs(query(collection(db, 'domain_requests'), limit(100)));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<DomainRequestDoc, 'id'>) }))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function processDomainRequestAsMaster(
+  actor: User,
+  reqDoc: DomainRequestDoc,
+  tenant: TenantDoc | undefined,
+  decision: 'approved' | 'rejected',
+  adminReply: string
+): Promise<void> {
+  const path = `domain_requests/${reqDoc.id}`;
+  try {
+    if (decision === 'approved' && tenant) {
+      await setTenantCustomDomainAsMaster(actor, tenant, reqDoc.domain, 'active');
+    }
+    await updateDoc(doc(db, 'domain_requests', reqDoc.id), {
+      requestStatus: decision,
+      adminReply: clampStr(adminReply, 500),
+      updatedAt: serverTimestamp(),
+    });
+    await appendAuditLog(actor, {
+      action:
+        decision === 'approved'
+          ? `الموافقة على ربط الدومين (${reqDoc.domain}) لـ @${reqDoc.slug}`
+          : `رفض طلب ربط الدومين (${reqDoc.domain}) لـ @${reqDoc.slug}`,
+      targetTenantId: reqDoc.tenantId,
+      targetSlug: reqDoc.slug,
+      category: 'system',
+      details: clampStr(`Domain: ${reqDoc.domain} | Status: ${decision} | Reply: ${adminReply}`, 500),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function submitAccountDeletionRequest(input: {
+  tenantId: string;
+  slug: string;
+  reason: string;
+}): Promise<string> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.email) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const safeTenantId = (input.tenantId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const cleanSlug = sanitizeSlug(input.slug, '');
+  if (!safeTenantId || !cleanSlug) {
+    throw new Error('INVALID_TENANT');
+  }
+  const reqId = makeSafeDocId('del');
+  const path = `deletion_requests/${reqId}`;
+  try {
+    await setDoc(doc(db, 'deletion_requests', reqId), {
+      tenantId: safeTenantId,
+      ownerUid: currentUser.uid,
+      ownerEmail: clampStr(currentUser.email, 160),
+      slug: cleanSlug,
+      reason: clampStr(stripBidiMarks(input.reason || 'Unspecified'), 200) || 'Unspecified',
+      requestStatus: 'pending',
+      adminReply: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return reqId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function submitPublicContentReport(input: {
+  slug: string;
+  reason: 'spam' | 'impersonation' | 'inappropriate';
+  details: string;
+}): Promise<string> {
+  const cleanSlug = sanitizeSlug(input.slug, '');
+  if (!cleanSlug) throw new Error('INVALID_SLUG');
+  const safeReason: 'spam' | 'impersonation' | 'inappropriate' =
+    input.reason === 'impersonation' || input.reason === 'inappropriate' ? input.reason : 'spam';
+  const reportId = makeSafeDocId('rpt');
+  const path = `content_reports/${reportId}`;
+  try {
+    await setDoc(doc(db, 'content_reports', reportId), {
+      slug: cleanSlug,
+      reason: safeReason,
+      details: clampStr(stripBidiMarks(input.details || ''), 500),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return reportId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
@@ -2587,7 +2849,7 @@ export async function createTenantAsMaster(
   const safeClientEmail =
     rawEmail && rawEmail !== MASTER_ADMIN_EMAIL.toLowerCase()
       ? rawEmail
-      : `${cleanSlug}@clients.linkinpro.me`;
+      : `${cleanSlug}@clients.linko.alaareklam.com`;
   const rawUid = (input.ownerUid || `client_${cleanSlug}`).replace(/[^a-zA-Z0-9_-]/g, '_');
   const safeClientUid = clampStr(rawUid !== actor.uid ? rawUid : `client_${cleanSlug}_${tenantId.slice(-4)}`, 120);
   const ov = input.profileOverrides || {};
@@ -2619,7 +2881,7 @@ export async function createTenantAsMaster(
       ownerUid: safeClientUid,
       slug: cleanSlug,
       displayName: cleanName,
-      tagline: clampStr(ov.tagline || 'صفحة روابط ذكية مُدارة عبر Linko pro', 140),
+      tagline: clampStr(ov.tagline || 'صفحة روابط ذكية مُدارة عبر Linko Pro', 140),
       bio: clampStr(ov.bio || '', 500),
       avatarUrl: clampStr(sanitizeMediaUrl(ov.avatarUrl || '', 'image'), 600),
       coverUrl: clampStr(sanitizeMediaUrl(ov.coverUrl || '', 'image'), 600),
@@ -2745,7 +3007,7 @@ export async function seedStarterContentForSlug(rawSlug: string): Promise<void> 
       {
         id: makeSafeDocId('lnk'),
         title: 'الموقع الإلكتروني الرسمي',
-        url: 'https://linkinpro.me',
+        url: 'https://linko.alaareklam.com',
         platformKey: 'custom',
         iconName: 'Globe',
         color: '#ec4899',
@@ -2758,7 +3020,7 @@ export async function seedStarterContentForSlug(rawSlug: string): Promise<void> 
     starterLinks.forEach((lnk) => {
       batch.set(doc(db, 'public_profiles', cleanSlug, 'links', lnk.id), {
         title: clampStr(lnk.title, 100),
-        url: clampStr(sanitizeHref(lnk.url, true) || 'https://linkinpro.me', 500),
+        url: clampStr(sanitizeHref(lnk.url, true) || 'https://linko.alaareklam.com', 500),
         platformKey: lnk.platformKey,
         iconName: lnk.iconName,
         color: lnk.color,
@@ -2788,7 +3050,7 @@ export async function createPreseededDemoTenantAsMaster(
   await createTenantAsMaster(actor, {
     displayName,
     slug: cleanSlug,
-    ownerEmail: `${cleanSlug}@clients.linkinpro.me`,
+    ownerEmail: `${cleanSlug}@clients.linko.alaareklam.com`,
     ownerUid: `client_${cleanSlug}`,
     plan: 'pro',
     status: 'trial',
@@ -2923,7 +3185,7 @@ export async function createMultipleSampleClientsAsMaster(
       phone: '+905554445566',
       jobTitle: 'الطلبات والتوصيل السريع',
       links: [
-        { title: 'المنيو الرقمي للمشروبات والمخبوزات', url: 'https://linkinpro.me', platformKey: 'custom', iconName: 'Globe', color: '#92400e', badge: 'QR Menu' },
+        { title: 'المنيو الرقمي للمشروبات والمخبوزات', url: 'https://linko.alaareklam.com', platformKey: 'custom', iconName: 'Globe', color: '#92400e', badge: 'QR Menu' },
         { title: 'اطلب توصيل سريع عبر واتساب', url: 'https://wa.me/905554445566', platformKey: 'whatsapp', iconName: 'MessageCircle', color: '#25D366' },
         { title: 'أجواء المقهى على إنستغرام', url: 'https://instagram.com', platformKey: 'instagram', iconName: 'Instagram', color: '#E4405F' },
         { title: 'موقع الفرع الرئيسي على الخريطة', url: 'https://maps.google.com/?q=Moda+Kadikoy+Istanbul', platformKey: 'map', iconName: 'MapPin', color: '#ea4335' },
@@ -2983,7 +3245,7 @@ export async function createMultipleSampleClientsAsMaster(
       phone: '+905556667788',
       jobTitle: 'بوتيك العطور والهدايا',
       links: [
-        { title: 'تصفح مجموعة العطور في المتجر', url: 'https://linkinpro.me', platformKey: 'store', iconName: 'ShoppingBag', color: '#d97706', badge: 'الأكثر مبيعاً' },
+        { title: 'تصفح مجموعة العطور في المتجر', url: 'https://linko.alaareklam.com', platformKey: 'store', iconName: 'ShoppingBag', color: '#d97706', badge: 'الأكثر مبيعاً' },
         { title: 'طلب فوري وتغليف هدايا عبر واتساب', url: 'https://wa.me/905556667788', platformKey: 'whatsapp', iconName: 'MessageCircle', color: '#25D366' },
         { title: 'تغطيات دهن العود على سناب شات', url: 'https://snapchat.com', platformKey: 'snapchat', iconName: 'Ghost', color: '#ca8a04' },
         { title: 'موقع بوتيك نيشانتاشي على الخريطة', url: 'https://maps.google.com/?q=Nisantasi+Istanbul', platformKey: 'map', iconName: 'MapPin', color: '#ea4335' },
@@ -3037,7 +3299,7 @@ export async function createMultipleSampleClientsAsMaster(
         const lid = makeSafeDocId('lnk');
         batch.set(doc(db, 'public_profiles', res.slug, 'links', lid), {
           title: clampStr(lnk.title, 100),
-          url: clampStr(sanitizeHref(lnk.url, true) || 'https://linkinpro.me', 500),
+          url: clampStr(sanitizeHref(lnk.url, true) || 'https://linko.alaareklam.com', 500),
           platformKey: clampStr(lnk.platformKey, 32),
           iconName: clampStr(lnk.iconName, 40),
           color: clampStr(lnk.color, 24),
@@ -3081,7 +3343,7 @@ export async function detachMasterOwnedClientsAsMaster(
 
   for (const t of affected) {
     const newUid = clampStr(`client_${t.slug}_${t.id.slice(-4)}`.replace(/[^a-zA-Z0-9_-]/g, '_'), 120);
-    const newEmail = clampStr(`${t.slug}@clients.linkinpro.me`, 160);
+    const newEmail = clampStr(`${t.slug}@clients.linko.alaareklam.com`, 160);
     const batch = writeBatch(db);
     batch.update(doc(db, 'tenants', t.id), {
       ownerUid: newUid,
@@ -3267,6 +3529,13 @@ export function mapFirestoreToTenantProfile(
     nfcMode: (profile.nfcMode as NfcTapMode) || 'bio_page',
     nfcCardStyle: (profile.nfcCardStyle as NfcCardStyle) || 'obsidian_gold',
     hideBranding: Boolean(profile.hideBranding),
+    enablePageSearch: profile.enablePageSearch,
+    showDesktopQr: profile.showDesktopQr,
+    faviconUrl: profile.faviconUrl,
+    enablePwaInstall: profile.enablePwaInstall,
+    publicDefaultLang: profile.publicDefaultLang,
+    publicAdditionalLangs: profile.publicAdditionalLangs,
+    showPublicLangSwitcher: profile.showPublicLangSwitcher,
     customDomain: tenant?.customDomain || profile.customDomain || '',
     customDomainStatus: tenant?.customDomainStatus || profile.customDomainStatus || 'none',
     totalViews: stats ? stats.viewsCount : tenant?.viewsCount || 0,
@@ -3315,7 +3584,7 @@ function normalizeTemplatePayload(
       id: (lnk.id || `lnk_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `lnk_${idx + 1}`,
       platformKey: (lnk.platformKey || 'custom') as PlatformKey,
       title: clampStr(lnk.title || 'رابط', 100),
-      url: clampStr(safeUrl && safeUrl !== '#' ? safeUrl : 'https://linkinpro.me', 500),
+      url: clampStr(safeUrl && safeUrl !== '#' ? safeUrl : 'https://linko.alaareklam.com', 500),
       iconName: clampStr(lnk.iconName || 'Link', 40),
       color: clampStr(lnk.color || '#db2777', 24),
       ...(lnk.badge ? { badge: clampStr(lnk.badge, 40) } : {}),
@@ -3332,7 +3601,7 @@ function normalizeTemplatePayload(
       labelEn: clampStr(qa.labelEn, 80),
       icon: clampStr(qa.icon || 'whatsapp', 32),
       color: clampStr(qa.color || '#25D366', 24),
-      url: clampStr(safeUrl && safeUrl !== '#' ? safeUrl : 'https://linkinpro.me', 500),
+      url: clampStr(safeUrl && safeUrl !== '#' ? safeUrl : 'https://linko.alaareklam.com', 500),
     };
   });
 
@@ -3789,20 +4058,23 @@ export async function fetchNfcCardById(rawCardId: string): Promise<NfcCardDoc | 
   const cached = readClientCache<NfcCardDoc>(cacheKey, 2 * 60_000);
   if (cached && cached.isActivated) return cached;
   try {
-    const snap = await withPromiseTimeout(getDoc(doc(db, 'cards', cleanId)), 3500);
-    if (!snap.exists()) return null;
-    const data = snap.data() as Partial<NfcCardDoc>;
+    const res = await fetch(`/api/public/cards/${encodeURIComponent(cleanId)}`);
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      cardId?: string;
+      isActivated?: boolean;
+      linkedSlug?: string;
+    } | null;
+    if (!data?.ok) return null;
     const card: NfcCardDoc = {
-      cardId: data.cardId || snap.id,
-      batchLabel: data.batchLabel || '',
+      cardId: data.cardId || cleanId,
+      batchLabel: '',
       isActivated: Boolean(data.isActivated),
       linkedSlug: data.linkedSlug || '',
-      ownerUid: data.ownerUid || '',
-      tenantId: data.tenantId || '',
-      notes: data.notes || '',
-      activatedAt: data.activatedAt,
-      createdAt: data.createdAt,
-      updatedAt: data.updatedAt,
+      ownerUid: '',
+      tenantId: '',
+      notes: '',
     };
     if (card.isActivated) {
       writeClientCache(cacheKey, card);
@@ -3916,26 +4188,33 @@ export async function createNfcCardBatchAsMaster(
 export async function claimNfcCardForOwner(
   user: User,
   rawCardId: string,
-  rawSlug: string
+  rawSlug: string,
+  activationCode?: string
 ): Promise<void> {
   const cleanCardId = sanitizeNfcCardId(rawCardId);
   const cleanSlug = sanitizeSlug(rawSlug, '');
   if (!cleanCardId || !cleanSlug || cleanSlug.length < 3) {
     throw new Error('INVALID_CARD_OR_SLUG');
   }
-  const path = `cards/${cleanCardId}`;
-  try {
-    await updateDoc(doc(db, 'cards', cleanCardId), {
-      isActivated: true,
-      linkedSlug: cleanSlug,
-      ownerUid: user.uid,
-      tenantId: user.uid,
-      activatedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+  const idToken = await user.getIdToken();
+  const res = await fetch('/api/cards/activate', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      cardId: cleanCardId,
+      slug: cleanSlug,
+      ...(activationCode ? { activationCode: clampStr(activationCode, 64) } : {}),
+    }),
+  });
+  const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+  if (!res.ok || !data?.ok) {
+    const errMsg = data?.error || `HTTP_${res.status}`;
+    throw new Error(errMsg);
   }
+  clearClientCache(`${CACHE_KEY_CARD_PREFIX}${cleanCardId}`);
 }
 
 export async function updateNfcCardAsMaster(

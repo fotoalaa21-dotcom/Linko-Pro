@@ -197,7 +197,7 @@ export function parseGeminiDesignCode(rawInput: string, fallbackLang: AppLang = 
       .slice(0, 10)
       .map((item, idx) => {
         const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-        const rawUrl = typeof rec.url === 'string' ? rec.url : 'https://linkinpro.me';
+        const rawUrl = typeof rec.url === 'string' ? rec.url : 'https://linko.alaareklam.com';
         const detected = detectPlatformFromUrl(rawUrl);
         const safeUrl = sanitizeHref(rawUrl, true);
         const title =
@@ -210,7 +210,7 @@ export function parseGeminiDesignCode(rawInput: string, fallbackLang: AppLang = 
           id: `gem_lnk_${idx + 1}`,
           platformKey: (typeof rec.platformKey === 'string' ? rec.platformKey : detected.platformKey) as PlatformKey,
           title,
-          url: safeUrl !== '#' ? safeUrl : 'https://linkinpro.me',
+          url: safeUrl !== '#' ? safeUrl : 'https://linko.alaareklam.com',
           iconName: typeof rec.iconName === 'string' ? rec.iconName : detected.iconName,
           color: typeof rec.color === 'string' ? rec.color : detected.color || accentColor,
           isActive: true,
@@ -413,7 +413,7 @@ function getDefaultStarterLinks(accent: string): LinkItem[] {
       id: 'gem_lnk_3',
       platformKey: 'custom',
       title: 'الموقع الرسمي',
-      url: 'https://linkinpro.me',
+      url: 'https://linko.alaareklam.com',
       iconName: 'Globe',
       color: accent || '#db2777',
       isActive: true,
@@ -455,7 +455,7 @@ export function buildTemplateFromParsedGemini(
         labelEn: 'Contact',
         icon: 'MessageCircle',
         color: parsed.accentColor,
-        url: parsed.sampleLinks[0]?.url || 'https://linkinpro.me',
+        url: parsed.sampleLinks[0]?.url || 'https://linko.alaareklam.com',
       },
     ],
     sampleLinks: parsed.sampleLinks,

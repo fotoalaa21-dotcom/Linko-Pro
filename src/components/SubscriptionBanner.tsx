@@ -267,7 +267,11 @@ export const SubscriptionBanner: React.FC<SubscriptionBannerProps> = ({
 
       {/* Renewal / Upgrade Modal (In-Platform Only — Zero WhatsApp) */}
       {showRenewalModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-5 border border-slate-200 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -281,6 +285,8 @@ export const SubscriptionBanner: React.FC<SubscriptionBannerProps> = ({
                 </p>
               </div>
               <button
+                type="button"
+                aria-label={isAr ? 'إغلاق' : 'Close'}
                 onClick={() => setShowRenewalModal(false)}
                 className="p-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
               >

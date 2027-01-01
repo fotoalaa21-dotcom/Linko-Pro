@@ -305,13 +305,13 @@ export const NfcStudioPanel: React.FC<NfcStudioPanelProps> = ({
 
                 <div className="flex items-center justify-between relative z-10 pt-2 border-t border-current/15">
                   <span className="text-[11px] font-mono font-bold opacity-85" dir="ltr">
-                    linkinpro.me/@{tenant.slug}
+                    linko.alaareklam.com/@{tenant.slug}
                   </span>
                   <span
                     className="text-[9px] font-bold tracking-wider uppercase"
                     style={{ color: activeFinish.accentColor }}
                   >
-                    ALAA REKLAM · LINKIN PRO
+                    ALAA REKLAM · LINKO PRO
                   </span>
                 </div>
               </>

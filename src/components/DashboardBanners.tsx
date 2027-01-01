@@ -137,8 +137,8 @@ export const CustomDesignPromoCard: React.FC<CustomDesignPromoCardProps> = ({
         <div className="space-y-0.5">
           <h3 className="text-sm sm:text-base font-black text-slate-900">
             {isAr
-              ? 'خلّ فريق Linko pro المحترف يصمم لك صفحة احترافية!'
-              : 'Let the Linko pro team design your custom page!'}
+              ? 'خلّ فريق Linko Pro المحترف يصمم لك صفحة احترافية!'
+              : 'Let the Linko Pro team design your custom page!'}
           </h3>
           <p className="text-xs font-bold text-slate-500">
             {isAr ? 'تبدأ الأسعار من 29$ فقط — تسليم جاهز للنشر' : 'Starting from $29 — turnkey delivery'}
@@ -294,7 +294,7 @@ export const FeedbackPromptBanner: React.FC<FeedbackPromptBannerProps> = ({
           </div>
           <div className="min-w-0">
             <h4 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-              {isAr ? 'كيف تجربتك مع Linko pro؟' : 'How is your experience with Linko pro?'}
+              {isAr ? 'كيف تجربتك مع Linko Pro؟' : 'How is your experience with Linko Pro?'}
             </h4>
             <p className="text-[11px] text-slate-600">
               {isAr

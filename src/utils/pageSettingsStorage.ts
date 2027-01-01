@@ -1,5 +1,9 @@
 import { InterfaceLangCode } from './i18n';
 
+/**
+ * Local browser cache / offline fallback for public page settings.
+ * Canonical source of truth is stored on Firestore `public_profiles/{slug}`.
+ */
 export interface PersistedPageSettings {
   enablePageSearch?: boolean;
   showDesktopQr?: boolean;

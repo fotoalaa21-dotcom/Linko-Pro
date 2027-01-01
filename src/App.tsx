@@ -1,23 +1,10 @@
-import { useState, useEffect, useCallback, useRef, Suspense, lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { Navbar, PublicRootView } from './components/Navbar';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LinkoBrandMark } from './components/LinkoBrandMark';
 import { useFirebaseAuth } from './firebase/authContext';
-
-function lazyWithRetry<T extends ComponentType<any>>(
-  factory: () => Promise<{ default: T }>
-): LazyExoticComponent<T> {
-  return lazy(async () => {
-    try {
-      return await factory();
-    } catch (firstError) {
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      try {
-        return await factory();
-      } catch {
-        throw firstError;
-      }
-    }
-  });
-}
+import { lazyWithRetry } from './utils/lazyWithRetry';
+import { useDocumentLanguageSync, useSsoCodeExchange } from './utils/useAppShell';
 
 const LandingPage = lazyWithRetry(() =>
   import('./components/LandingPage').then((m) => ({ default: m.LandingPage }))
@@ -56,7 +43,7 @@ import { formatBrandDisplayName } from './utils/brandName';
 import { buildTenantProfileFromTemplate, sanitizeTemplateSlug } from './utils/templatePreview';
 import { AppLang, InterfaceLangCode, detectInitialLanguage, persistLanguage, pickLang } from './utils/i18n';
 import { readPersistedPageSettings } from './utils/pageSettingsStorage';
-import { applyBrandFavicon, performSsoCodeSignIn } from './utils/mainSiteSync';
+import { applyBrandFavicon } from './utils/mainSiteSync';
 import { LangSwitcher } from './components/LangSwitcher';
 import { AlertCircle, ArrowRight, Loader2, Nfc, PauseCircle, RefreshCw, SearchX, WifiOff } from 'lucide-react';
 
@@ -67,6 +54,7 @@ const RESERVED_ROOT_SEGMENTS = new Set([
   'site',
   'assets',
   'api',
+  'healthz',
   'favicon.ico',
   'manifest.json',
   'robots.txt',
@@ -193,19 +181,7 @@ export default function App() {
   const [isTemplatePreview, setIsTemplatePreview] = useState<boolean>(false);
   const [platformTemplatesList, setPlatformTemplatesList] = useState<IndustryActivityTemplate[] | undefined>(undefined);
 
-  const [initialSsoPayload] = useState<{ code: string; slug?: string } | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const params = new URLSearchParams(window.location.search);
-    const code = (params.get('sso_code') || '').trim();
-    if (!code) return null;
-    const slug = sanitizeSlug(params.get('slug') || '', '');
-    return { code, ...(slug ? { slug } : {}) };
-  });
-  const [ssoState, setSsoState] = useState<'idle' | 'verifying' | 'error'>(() =>
-    initialSsoPayload ? 'verifying' : 'idle'
-  );
-  const [ssoError, setSsoError] = useState<string>('');
-  const ssoExchangeStartedRef = useRef<boolean>(false);
+  const { ssoState, ssoError, setSsoState } = useSsoCodeExchange();
 
   useEffect(() => {
     if (initialRoute.templateParam) {
@@ -219,10 +195,7 @@ export default function App() {
 
   const isAr = lang === 'ar';
 
-  useEffect(() => {
-    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-    document.documentElement.lang = lang;
-  }, [lang]);
+  useDocumentLanguageSync(lang);
 
   const [publicTheme, setPublicTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window === 'undefined') return 'light';
@@ -409,41 +382,7 @@ export default function App() {
     };
   }, [loadProfileBySlug]);
 
-  // Exchange incoming ?sso_code= from Alaa Reklam Main Site cleanly without flashing LoginPortal
-  useEffect(() => {
-    if (!initialSsoPayload) return;
-    try {
-      const currentUrl = new URL(window.location.href);
-      if (currentUrl.searchParams.has('sso_code')) {
-        currentUrl.searchParams.delete('sso_code');
-        const nextSearch = currentUrl.searchParams.toString();
-        window.history.replaceState(
-          null,
-          '',
-          `${currentUrl.pathname}${nextSearch ? `?${nextSearch}` : ''}${currentUrl.hash}`
-        );
-      }
-    } catch {
-      // ignore history errors
-    }
-    if (ssoExchangeStartedRef.current) return;
-    ssoExchangeStartedRef.current = true;
 
-    void (async () => {
-      try {
-        const res = await performSsoCodeSignIn(initialSsoPayload.code, initialSsoPayload.slug);
-        if (!res.ok) {
-          setSsoError(res.error || '');
-          setSsoState('error');
-          return;
-        }
-        setSsoState('idle');
-      } catch {
-        setSsoError('');
-        setSsoState('error');
-      }
-    })();
-  }, [initialSsoPayload]);
 
   // Strict Role-Based Auto-Redirect on "/" (only when not serving a public custom-domain, /@slug, or /c/:cardId page)
   useEffect(() => {
@@ -614,19 +553,25 @@ export default function App() {
 
   // 1) If accessed via /site/:slug, Custom Domain, "/@slug", "/<slug>", or activated "/c/:cardId" -> clean customer-only Bio / Template Page
   if (directSlug) {
-    const pageLangSettings =
+    const cachedSettings =
       !isTemplatePreview && directBioState === 'ok' && directBioProfile
         ? readPersistedPageSettings(directBioProfile.slug)
         : {};
+    const effectiveShowSwitcher =
+      directBioProfile?.showPublicLangSwitcher ?? cachedSettings.showPublicLangSwitcher;
+    const effectiveAdditionalLangs =
+      directBioProfile?.publicAdditionalLangs ?? cachedSettings.publicAdditionalLangs;
+    const effectiveDefaultLang =
+      directBioProfile?.publicDefaultLang ?? cachedSettings.publicDefaultLang ?? 'ar';
     const directAllowedLangs: InterfaceLangCode[] | undefined =
       !isTemplatePreview && directBioState === 'ok' && directBioProfile
-        ? pageLangSettings.showPublicLangSwitcher &&
-          Array.isArray(pageLangSettings.publicAdditionalLangs) &&
-          pageLangSettings.publicAdditionalLangs.length > 0
+        ? effectiveShowSwitcher &&
+          Array.isArray(effectiveAdditionalLangs) &&
+          effectiveAdditionalLangs.length > 0
           ? Array.from(
               new Set<InterfaceLangCode>([
-                pageLangSettings.publicDefaultLang || 'ar',
-                ...pageLangSettings.publicAdditionalLangs,
+                effectiveDefaultLang,
+                ...effectiveAdditionalLangs,
               ])
             )
           : []
@@ -829,7 +774,7 @@ export default function App() {
             }}
             className="bg-black/75 hover:bg-black/90 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl backdrop-blur-md shadow-lg border border-white/15 transition flex items-center gap-1.5 cursor-pointer"
           >
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
             <span>{isAr ? 'العودة للمنصة' : 'Back to Platform'}</span>
           </button>
           <button
@@ -845,14 +790,16 @@ export default function App() {
           </button>
         </div>
 
-        <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-pink-500" /></div>}>
-          <PublicProfile
-            tenant={INITIAL_TENANT_PROFILE}
-            lang={lang}
-            showBackButton={false}
-            enableCustomerInquiry={false}
-          />
-        </Suspense>
+        <ErrorBoundary>
+          <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-pink-500" /></div>}>
+            <PublicProfile
+              tenant={INITIAL_TENANT_PROFILE}
+              lang={lang}
+              showBackButton={false}
+              enableCustomerInquiry={false}
+            />
+          </Suspense>
+        </ErrorBoundary>
       </div>
     );
   }
@@ -951,9 +898,7 @@ export default function App() {
                   className="h-9 w-auto max-w-[120px] object-contain rounded-xl"
                 />
               ) : (
-                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-pink-600 to-orange-500 flex items-center justify-center font-black text-white text-sm shadow-sm">
-                  L1
-                </div>
+                <LinkoBrandMark className="w-9 h-9" />
               )}
               <div>
                 <span className="font-bold text-slate-900 dark:text-white text-sm">

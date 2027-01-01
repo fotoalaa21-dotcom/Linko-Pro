@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { TenantProfile } from '../types';
 import { useFirebaseAuth } from '../firebase/authContext';
+import { submitAccountDeletionRequest } from '../firebase/saasService';
 import { AppLang } from '../utils/i18n';
 import { sanitizeSlug } from '../utils/urlSecurity';
 import {
@@ -252,13 +253,18 @@ export const AccountSettingsPanel: React.FC<AccountSettingsPanelProps> = ({
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteFeedback, setDeleteFeedback] = useState('');
+  const [isSubmittingDelete, setIsSubmittingDelete] = useState(false);
 
   useEffect(() => {
     setAccountName(tenant.displayName);
     setAccountEmail(tenant.ownerEmail);
     setAccountWhatsapp(tenant.contactInfo.whatsapp || '');
     setAccountSlug(tenant.slug);
-  }, [tenant.slug]);
+    setEnablePageSearch(Boolean(tenant.enablePageSearch ?? persisted.enablePageSearch));
+    setShowDesktopQr(Boolean(tenant.showDesktopQr ?? persisted.showDesktopQr));
+    setFaviconUrl(tenant.faviconUrl || persisted.faviconUrl || '');
+    setEnablePwaInstall(Boolean(tenant.enablePwaInstall ?? persisted.enablePwaInstall));
+  }, [tenant.slug, tenant.enablePageSearch, tenant.showDesktopQr, tenant.faviconUrl, tenant.enablePwaInstall]);
 
   const strength = useMemo(() => evaluatePasswordStrength(newPassword), [newPassword]);
   const isPaidPlan = !isFreePlan;
@@ -330,7 +336,30 @@ export const AccountSettingsPanel: React.FC<AccountSettingsPanelProps> = ({
           );
           return;
         }
-        setFaviconUrl(dataUrl);
+        let finalDataUrl = dataUrl;
+        if (finalDataUrl.length > 15000) {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = 64;
+            canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, 64, 64);
+              finalDataUrl = canvas.toDataURL('image/png');
+            }
+          } catch {
+            // fallback to original check below
+          }
+        }
+        if (finalDataUrl.length > 15500) {
+          setFaviconError(
+            isAr
+              ? 'حجم الأيقونة بعد الضغط لا يزال كبيراً. اختر صورة أبسط أو أصغر حجماً.'
+              : 'Favicon image is still too large after compression. Choose a simpler image.'
+          );
+          return;
+        }
+        setFaviconUrl(finalDataUrl);
         setFaviconName(file.name);
         setFaviconError('');
       };
@@ -352,7 +381,10 @@ export const AccountSettingsPanel: React.FC<AccountSettingsPanelProps> = ({
     savePersistedPageSettings(tenant.slug, nextSettings);
     setTenant((prev) => ({
       ...prev,
-      ...nextSettings,
+      enablePageSearch: nextSettings.enablePageSearch,
+      showDesktopQr: nextSettings.showDesktopQr,
+      faviconUrl: nextSettings.faviconUrl,
+      enablePwaInstall: nextSettings.enablePwaInstall,
     }));
     onToast(isAr ? 'تم حفظ إعدادات الصفحة بنجاح' : 'Page settings saved');
   };
@@ -464,7 +496,7 @@ export const AccountSettingsPanel: React.FC<AccountSettingsPanelProps> = ({
     }
   };
 
-  const handleConfirmDeleteAccount = () => {
+  const handleConfirmDeleteAccount = async () => {
     if (!canConfirmDelete) {
       setDeleteFeedback(
         isAr
@@ -473,13 +505,30 @@ export const AccountSettingsPanel: React.FC<AccountSettingsPanelProps> = ({
       );
       return;
     }
+    if (isSubmittingDelete) return;
     setDeleteFeedback('');
-    onToast(
-      isAr
-        ? 'تم تسجيل طلب حذف الحساب النهائي وتسجيل الخروج بأمان.'
-        : 'Account deletion request submitted and signed out.'
-    );
-    onLogout?.();
+    setIsSubmittingDelete(true);
+    try {
+      await submitAccountDeletionRequest({
+        tenantId: tenant.id,
+        slug: tenant.slug,
+        reason: deleteReason,
+      });
+      onToast(
+        isAr
+          ? 'تم حفظ طلب حذف الحساب النهائي في قاعدة البيانات وتسجيل الخروج بأمان.'
+          : 'Account deletion request recorded and signed out.'
+      );
+      onLogout?.();
+    } catch {
+      setDeleteFeedback(
+        isAr
+          ? 'تعذّر تسجيل طلب حذف الحساب حالياً. يرجى المحاولة لاحقاً أو التواصل مع الدعم.'
+          : 'Could not submit account deletion request right now. Please try again later.'
+      );
+    } finally {
+      setIsSubmittingDelete(false);
+    }
   };
 
   return (
@@ -598,7 +647,7 @@ export const AccountSettingsPanel: React.FC<AccountSettingsPanelProps> = ({
                 <span>
                   {accountSlug.length}/30 {isAr ? 'حرف' : 'chars'}
                 </span>
-                <span dir="ltr">linkinpro.me/@{sanitizeSlug(accountSlug, tenant.slug)}</span>
+                <span dir="ltr">linko.alaareklam.com/@{sanitizeSlug(accountSlug, tenant.slug)}</span>
               </div>
             </div>
 
@@ -890,7 +939,7 @@ export const AccountSettingsPanel: React.FC<AccountSettingsPanelProps> = ({
                 <div>
                   <span className="text-xs font-extrabold text-slate-900 block">
                     {isAr
-                      ? 'إخفاء شعار المنصة (Alaa Reklam · Linko pro)'
+                      ? 'إخفاء شعار المنصة (Alaa Reklam · Linko Pro)'
                       : 'Hide Company Branding Footer'}
                   </span>
                   <span className="text-[11px] text-slate-500">
@@ -1195,11 +1244,17 @@ export const AccountSettingsPanel: React.FC<AccountSettingsPanelProps> = ({
             <div className="flex justify-start pt-1">
               <button
                 type="button"
-                disabled={!canConfirmDelete}
-                onClick={handleConfirmDeleteAccount}
+                disabled={!canConfirmDelete || isSubmittingDelete}
+                onClick={() => void handleConfirmDeleteAccount()}
                 className="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-rose-300 disabled:cursor-not-allowed text-white font-extrabold text-xs transition cursor-pointer"
               >
-                {isAr ? 'حذف الحساب' : 'Delete Account'}
+                {isSubmittingDelete
+                  ? isAr
+                    ? 'جاري تسجيل الطلب...'
+                    : 'Submitting...'
+                  : isAr
+                    ? 'حذف الحساب'
+                    : 'Delete Account'}
               </button>
             </div>
           </div>

@@ -26,12 +26,12 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.get('email_verified', false) == true;
     }
 
     function isMasterAdmin() {
       return isVerifiedUser()
-        && request.auth.token.email == 'fotoalaa21@gmail.com';
+        && request.auth.token.get('email', '') == 'fotoalaa21@gmail.com';
     }
 
     function isValidId(id) {
@@ -56,9 +56,62 @@ service cloud.firestore {
       ];
     }
 
+    function isSafeHttpUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (val == '' || val.matches('^https?://[^\\s]+$'));
+    }
+
+    function isSafeProfileMediaUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (
+          val == ''
+          || val == 'media://avatar'
+          || val == 'media://cover'
+          || val.matches('^/assets/[a-zA-Z0-9/_-]+\\.(png|jpe?g|webp|gif)$')
+          || val.matches('^https?://[^\\s]+$')
+        );
+    }
+
+    function isSafeFaviconUrl(val) {
+      return val is string
+        && (
+          val == ''
+          || (val.size() <= 600 && val.matches('^https?://[^\\s]+$'))
+          || (val.size() <= 16000 && val.matches('^data:image/(png|jpeg|jpg|webp|x-icon);base64,[A-Za-z0-9+/=]+$'))
+        );
+    }
+
+    function isValidLangList(langs) {
+      return langs is list
+        && langs.size() <= 3
+        && (langs.size() == 0 || (langs[0] in ['ar', 'en', 'tr']))
+        && (langs.size() <= 1 || (langs[1] in ['ar', 'en', 'tr']))
+        && (langs.size() <= 2 || (langs[2] in ['ar', 'en', 'tr']));
+    }
+
+    function isSafeLinkUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (
+          val == '#'
+          || val.matches('^(https?://|tel:|mailto:|sms:)[^\\s]+$')
+        );
+    }
+
+    function getConfiguredTrialDays() {
+      return exists(/databases/$(database)/documents/platform_settings/global)
+        && get(/databases/$(database)/documents/platform_settings/global).data.get('trialDays', 7) is int
+        && get(/databases/$(database)/documents/platform_settings/global).data.get('trialDays', 7) >= 1
+        && get(/databases/$(database)/documents/platform_settings/global).data.get('trialDays', 7) <= 60
+        ? get(/databases/$(database)/documents/platform_settings/global).data.get('trialDays', 7)
+        : 7;
+    }
+
     function isTenantDocActive(tenantData) {
-      return (tenantData.status == 'active' || tenantData.status == 'trial')
-        && tenantData.expiresAt is timestamp
+      return (tenantData.get('status', '') == 'active' || tenantData.get('status', '') == 'trial')
+        && tenantData.get('expiresAt', null) is timestamp
         && tenantData.expiresAt > request.time;
     }
 
@@ -66,6 +119,36 @@ service cloud.firestore {
       return isValidId(tenantId)
         && exists(/databases/$(database)/documents/tenants/$(tenantId))
         && isTenantDocActive(get(/databases/$(database)/documents/tenants/$(tenantId)).data);
+    }
+
+    function isTenantHideBrandingAllowed(tenantId) {
+      return isValidId(tenantId)
+        && exists(/databases/$(database)/documents/tenants/$(tenantId))
+        && isTenantDocActive(get(/databases/$(database)/documents/tenants/$(tenantId)).data)
+        && (
+          get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('featureOverrides', {}).get('hideBranding', false) == true
+          || (
+            !('hideBranding' in get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('featureOverrides', {}))
+            && (
+              (
+                exists(/databases/$(database)/documents/platform_settings/global)
+                && get(/databases/$(database)/documents/platform_settings/global).data
+                     .get('planFeatureFlags', {})
+                     .get(get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('plan', 'trial'), {})
+                     .get('hideBranding', false) == true
+              )
+              || (
+                (
+                  !exists(/databases/$(database)/documents/platform_settings/global)
+                  || !('hideBranding' in get(/databases/$(database)/documents/platform_settings/global).data
+                       .get('planFeatureFlags', {})
+                       .get(get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('plan', 'trial'), {}))
+                )
+                && get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('plan', 'trial') in ['pro', 'enterprise']
+              )
+            )
+          )
+        );
     }
 
     function getProfileData(slug) {
@@ -76,13 +159,13 @@ service cloud.firestore {
       return isSignedIn()
         && isValidSlug(slug)
         && exists(/databases/$(database)/documents/public_profiles/$(slug))
-        && getProfileData(slug).ownerUid == request.auth.uid;
+        && getProfileData(slug).get('ownerUid', '') == request.auth.uid;
     }
 
     function isProfileActive(slug) {
       return isValidSlug(slug)
         && exists(/databases/$(database)/documents/public_profiles/$(slug))
-        && isTenantActive(getProfileData(slug).tenantId);
+        && isTenantActive(getProfileData(slug).get('tenantId', ''));
     }
 
     // =========================================================================
@@ -268,7 +351,10 @@ service cloud.firestore {
           'contactWhatsapp', 'contactAddress', 'contactCompany',
           'contactJobTitle', 'contactWebsite', 'enableVCard', 'enableWebShare',
           'showServices', 'enableBooking', 'fontFamily', 'nfcMode', 'nfcCardStyle',
-          'hideBranding', 'customDomain', 'customDomainStatus', 'createdAt', 'updatedAt'
+          'hideBranding', 'enablePageSearch', 'showDesktopQr', 'faviconUrl',
+          'enablePwaInstall', 'publicDefaultLang', 'publicAdditionalLangs',
+          'showPublicLangSwitcher', 'customDomain', 'customDomainStatus',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.tenantId)
         && isValidId(data.ownerUid)
@@ -276,8 +362,8 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.tagline is string && data.tagline.size() <= 140
         && data.bio is string && data.bio.size() <= 500
-        && data.avatarUrl is string && data.avatarUrl.size() <= 600
-        && data.coverUrl is string && data.coverUrl.size() <= 600
+        && isSafeProfileMediaUrl(data.avatarUrl, 600)
+        && isSafeProfileMediaUrl(data.coverUrl, 600)
         && data.themeId is string && data.themeId.size() >= 1 && data.themeId.size() <= 60
         && data.accentColor is string && data.accentColor.size() <= 24
         && isValidLayoutStyle(data.layoutStyle)
@@ -290,7 +376,7 @@ service cloud.firestore {
         && data.contactAddress is string && data.contactAddress.size() <= 160
         && data.contactCompany is string && data.contactCompany.size() <= 100
         && data.contactJobTitle is string && data.contactJobTitle.size() <= 100
-        && data.contactWebsite is string && data.contactWebsite.size() <= 300
+        && isSafeHttpUrl(data.contactWebsite, 300)
         && data.enableVCard is bool
         && data.enableWebShare is bool
         && (!('showServices' in data) || data.showServices is bool)
@@ -299,6 +385,13 @@ service cloud.firestore {
         && (!('nfcMode' in data) || (data.nfcMode is string && data.nfcMode.size() <= 24))
         && (!('nfcCardStyle' in data) || (data.nfcCardStyle is string && data.nfcCardStyle.size() <= 24))
         && (!('hideBranding' in data) || data.hideBranding is bool)
+        && (!('enablePageSearch' in data) || data.enablePageSearch is bool)
+        && (!('showDesktopQr' in data) || data.showDesktopQr is bool)
+        && (!('faviconUrl' in data) || isSafeFaviconUrl(data.faviconUrl))
+        && (!('enablePwaInstall' in data) || data.enablePwaInstall is bool)
+        && (!('publicDefaultLang' in data) || data.publicDefaultLang in ['ar', 'en', 'tr'])
+        && (!('publicAdditionalLangs' in data) || isValidLangList(data.publicAdditionalLangs))
+        && (!('showPublicLangSwitcher' in data) || data.showPublicLangSwitcher is bool)
         && (!('customDomain' in data) || (data.customDomain is string && data.customDomain.size() <= 120 && (data.customDomain == '' || isValidDomain(data.customDomain))))
         && (!('customDomainStatus' in data) || data.customDomainStatus in ['none', 'pending', 'active'])
         && data.createdAt is timestamp
@@ -315,7 +408,7 @@ service cloud.firestore {
           'order', 'isActive', 'isPinned', 'clicks', 'createdAt', 'updatedAt'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
-        && data.url is string && data.url.size() >= 1 && data.url.size() <= 500
+        && isSafeLinkUrl(data.url, 500) && data.url.size() >= 1
         && data.platformKey is string && data.platformKey.size() >= 1 && data.platformKey.size() <= 32
         && data.iconName is string && data.iconName.size() <= 40
         && data.color is string && data.color.size() <= 24
@@ -340,7 +433,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
         && data.description is string && data.description.size() <= 400
         && data.priceLabel is string && data.priceLabel.size() <= 40
-        && data.actionUrl is string && data.actionUrl.size() <= 500
+        && (data.actionUrl == '' || isSafeLinkUrl(data.actionUrl, 500))
         && data.actionLabel is string && data.actionLabel.size() <= 60
         && data.order is int && data.order >= 0 && data.order <= 200
         && data.isActive is bool
@@ -475,6 +568,87 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidBillingProfile(data) {
+      return data.keys().hasAll([
+          'isCorporate', 'firstName', 'lastName', 'phone', 'email',
+          'country', 'city', 'district', 'addressLine',
+          'companyName', 'taxOffice', 'taxNumber', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'isCorporate', 'firstName', 'lastName', 'phone', 'email',
+          'country', 'city', 'district', 'addressLine',
+          'companyName', 'taxOffice', 'taxNumber', 'updatedAt'
+        ])
+        && data.isCorporate is bool
+        && data.firstName is string && data.firstName.size() <= 80
+        && data.lastName is string && data.lastName.size() <= 80
+        && data.phone is string && data.phone.size() <= 40
+        && data.email is string && data.email.size() <= 160
+        && data.country is string && data.country.size() <= 80
+        && data.city is string && data.city.size() <= 80
+        && data.district is string && data.district.size() <= 80
+        && data.addressLine is string && data.addressLine.size() <= 300
+        && data.companyName is string && data.companyName.size() <= 140
+        && data.taxOffice is string && data.taxOffice.size() <= 120
+        && data.taxNumber is string && data.taxNumber.size() <= 60
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDomainRequest(data) {
+      return data.keys().hasAll([
+          'tenantId', 'ownerUid', 'ownerEmail', 'slug', 'domain',
+          'requestStatus', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'ownerUid', 'ownerEmail', 'slug', 'domain',
+          'requestStatus', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.tenantId)
+        && isValidId(data.ownerUid)
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
+        && isValidSlug(data.slug)
+        && isValidDomain(data.domain)
+        && data.requestStatus in ['pending', 'approved', 'rejected']
+        && data.adminReply is string && data.adminReply.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeletionRequest(data) {
+      return data.keys().hasAll([
+          'tenantId', 'ownerUid', 'ownerEmail', 'slug', 'reason',
+          'requestStatus', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'ownerUid', 'ownerEmail', 'slug', 'reason',
+          'requestStatus', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.tenantId)
+        && isValidId(data.ownerUid)
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
+        && isValidSlug(data.slug)
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200
+        && data.requestStatus in ['pending', 'approved', 'rejected', 'completed']
+        && data.adminReply is string && data.adminReply.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContentReport(data) {
+      return data.keys().hasAll([
+          'slug', 'reason', 'details', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'reason', 'details', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidSlug(data.slug)
+        && data.reason in ['spam', 'impersonation', 'inappropriate']
+        && data.details is string && data.details.size() <= 500
+        && data.status in ['pending', 'reviewed', 'dismissed', 'actioned']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidAuditLog(data) {
       return data.keys().hasAll([
           'actorUid', 'actorEmail', 'action', 'targetTenantId',
@@ -556,7 +730,7 @@ service cloud.firestore {
         && settingId == 'global'
         && isValidPlatformSettings(incoming())
         && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.token.email;
+        && incoming().updatedBy == request.auth.token.get('email', '');
       allow delete: if false;
     }
 
@@ -565,9 +739,9 @@ service cloud.firestore {
     // =========================================================================
     match /platform_templates/{templateId} {
       allow get: if isValidId(templateId)
-        && (isMasterAdmin() || resource == null || existing().isPublished == true);
+        && (isMasterAdmin() || resource == null || existing().get('isPublished', false) == true);
 
-      allow list: if isMasterAdmin() || resource.data.isPublished == true;
+      allow list: if isMasterAdmin() || resource.data.get('isPublished', false) == true;
 
       allow create: if isValidId(templateId)
         && isMasterAdmin()
@@ -619,12 +793,12 @@ service cloud.firestore {
       allow get: if isValidId(tenantId)
         && (
           isMasterAdmin()
-          || (isSignedIn() && tenantId == request.auth.uid)
-          || (isSignedIn() && resource != null && existing().ownerUid == request.auth.uid)
+          || (isVerifiedUser() && resource == null && tenantId == request.auth.uid)
+          || (isVerifiedUser() && resource != null && existing().get('ownerUid', '') == request.auth.uid)
         );
 
       allow list: if isMasterAdmin()
-        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+        || (isVerifiedUser() && resource.data.get('ownerUid', '') == request.auth.uid);
 
       allow create: if isValidId(tenantId)
         && isValidTenant(incoming())
@@ -636,23 +810,24 @@ service cloud.firestore {
             isVerifiedUser()
             && tenantId == request.auth.uid
             && incoming().ownerUid == request.auth.uid
-            && incoming().ownerEmail == request.auth.token.email
+            && incoming().ownerEmail == request.auth.token.get('email', '')
             && incoming().plan == 'trial'
             && incoming().status == 'trial'
             && incoming().isVerified == false
             && !('customDomain' in incoming())
             && !('customDomainStatus' in incoming())
+            && !('featureOverrides' in incoming())
             && incoming().billingNotes == ''
             && incoming().viewsCount == 0
             && incoming().clicksCount == 0
             && incoming().trialStartedAt == request.time
-            && incoming().expiresAt > request.time + duration.value(6, 'd')
-            && incoming().expiresAt <= request.time + duration.value(7, 'd') + duration.value(10, 'm')
+            && incoming().expiresAt > request.time + duration.value(getConfiguredTrialDays() - 1, 'd')
+            && incoming().expiresAt <= request.time + duration.value(getConfiguredTrialDays(), 'd') + duration.value(10, 'm')
             && existsAfter(/databases/$(database)/documents/public_profiles/$(incoming().slug))
           )
         );
 
-      // Action-Based Update: Tenant can NEVER alter plan, status, expiresAt, ownerUid, isVerified, customDomain, billingNotes, or slug
+      // Action-Based Update: Tenant can NEVER alter plan, status, expiresAt, ownerUid, isVerified, customDomain, billingNotes, featureOverrides, or slug
       allow update: if isValidId(tenantId)
         && isValidTenant(incoming())
         && incoming().slug == existing().slug
@@ -670,7 +845,7 @@ service cloud.firestore {
           )
           || (
             isVerifiedUser()
-            && existing().ownerUid == request.auth.uid
+            && existing().get('ownerUid', '') == request.auth.uid
             && incoming().ownerUid == existing().ownerUid
             && incoming().ownerEmail == existing().ownerEmail
             && isTenantDocActive(existing())
@@ -679,6 +854,37 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(tenantId) && isMasterAdmin();
+
+      // Private Billing / Tax Profile Subcollection (Firestore only — never stored in browser localStorage)
+      match /private/{docId} {
+        allow get: if isValidId(tenantId)
+          && docId == 'billing_profile'
+          && (
+            isMasterAdmin()
+            || (
+              isVerifiedUser()
+              && exists(/databases/$(database)/documents/tenants/$(tenantId))
+              && get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('ownerUid', '') == request.auth.uid
+            )
+          );
+
+        allow list: if false;
+
+        allow create, update: if isValidId(tenantId)
+          && docId == 'billing_profile'
+          && isValidBillingProfile(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            isMasterAdmin()
+            || (
+              isVerifiedUser()
+              && exists(/databases/$(database)/documents/tenants/$(tenantId))
+              && get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('ownerUid', '') == request.auth.uid
+            )
+          );
+
+        allow delete: if isValidId(tenantId) && docId == 'billing_profile' && isMasterAdmin();
+      }
     }
 
     // =========================================================================
@@ -689,13 +895,13 @@ service cloud.firestore {
         && (
           resource == null
           || isMasterAdmin()
-          || (isSignedIn() && existing().ownerUid == request.auth.uid)
-          || isTenantActive(existing().tenantId)
+          || (isSignedIn() && existing().get('ownerUid', '') == request.auth.uid)
+          || isTenantActive(existing().get('tenantId', ''))
         );
 
       // Prevent public scraping: only Master Admin or own profiles may be listed
       allow list: if isMasterAdmin()
-        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+        || (isSignedIn() && resource.data.get('ownerUid', '') == request.auth.uid);
 
       allow create: if isValidSlug(slug)
         && isValidPublicProfile(incoming())
@@ -710,6 +916,7 @@ service cloud.firestore {
             && incoming().tenantId == request.auth.uid
             && incoming().ownerUid == request.auth.uid
             && incoming().isVerified == false
+            && incoming().get('hideBranding', false) == false
             && !('customDomain' in incoming())
             && !('customDomainStatus' in incoming())
           )
@@ -725,17 +932,24 @@ service cloud.firestore {
           isMasterAdmin()
           || (
             isVerifiedUser()
-            && existing().ownerUid == request.auth.uid
+            && existing().get('ownerUid', '') == request.auth.uid
             && incoming().ownerUid == existing().ownerUid
-            && isTenantActive(existing().tenantId)
+            && isTenantActive(existing().get('tenantId', ''))
             && incoming().isVerified == existing().isVerified
+            && (
+              incoming().get('hideBranding', false) == false
+              || isTenantHideBrandingAllowed(existing().get('tenantId', ''))
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'tagline', 'bio', 'avatarUrl', 'coverUrl',
               'themeId', 'accentColor', 'layoutStyle', 'businessActivity', 'templateId',
               'contactPhone', 'contactEmail', 'contactWhatsapp', 'contactAddress',
               'contactCompany', 'contactJobTitle', 'contactWebsite',
               'enableVCard', 'enableWebShare', 'showServices', 'enableBooking',
-              'fontFamily', 'nfcMode', 'nfcCardStyle', 'hideBranding', 'updatedAt'
+              'fontFamily', 'nfcMode', 'nfcCardStyle', 'hideBranding',
+              'enablePageSearch', 'showDesktopQr', 'faviconUrl', 'enablePwaInstall',
+              'publicDefaultLang', 'publicAdditionalLangs', 'showPublicLangSwitcher',
+              'updatedAt'
             ])
           )
         );
@@ -1094,10 +1308,13 @@ service cloud.firestore {
     // =========================================================================
     match /renewal_requests/{requestId} {
       allow get: if isValidId(requestId)
-        && (isMasterAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+        && (
+          isMasterAdmin()
+          || (isVerifiedUser() && resource != null && existing().get('ownerUid', '') == request.auth.uid)
+        );
 
       allow list: if isMasterAdmin()
-        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+        || (isVerifiedUser() && resource.data.get('ownerUid', '') == request.auth.uid);
 
       // Tenants (even when expired!) can create a pending renewal request for their own tenant
       allow create: if isValidId(requestId)
@@ -1112,9 +1329,9 @@ service cloud.firestore {
           || (
             isVerifiedUser()
             && incoming().ownerUid == request.auth.uid
-            && incoming().ownerEmail == request.auth.token.email
-            && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.ownerUid == request.auth.uid
-            && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.slug == incoming().slug
+            && incoming().ownerEmail == request.auth.token.get('email', '')
+            && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.get('ownerUid', '') == request.auth.uid
+            && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.get('slug', '') == incoming().slug
           )
         );
 
@@ -1135,6 +1352,54 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // 4B. DEDICATED CUSTOM DOMAIN BINDING REQUESTS (SEPARATE FROM BILLING)
+    // =========================================================================
+    match /domain_requests/{requestId} {
+      allow get: if isValidId(requestId)
+        && (
+          isMasterAdmin()
+          || (isVerifiedUser() && resource != null && existing().get('ownerUid', '') == request.auth.uid)
+        );
+
+      allow list: if isMasterAdmin()
+        || (isVerifiedUser() && resource.data.get('ownerUid', '') == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isValidDomainRequest(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().requestStatus == 'pending'
+        && incoming().adminReply == ''
+        && exists(/databases/$(database)/documents/tenants/$(incoming().tenantId))
+        && (
+          isMasterAdmin()
+          || (
+            isVerifiedUser()
+            && incoming().ownerUid == request.auth.uid
+            && incoming().ownerEmail == request.auth.token.get('email', '')
+            && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.get('ownerUid', '') == request.auth.uid
+            && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.get('slug', '') == incoming().slug
+            && isTenantActive(incoming().tenantId)
+          )
+        );
+
+      allow update: if isValidId(requestId)
+        && isValidDomainRequest(incoming())
+        && isMasterAdmin()
+        && incoming().tenantId == existing().tenantId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().slug == existing().slug
+        && incoming().domain == existing().domain
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'requestStatus', 'adminReply', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(requestId) && isMasterAdmin();
+    }
+
+    // =========================================================================
     // 5. IMMUTABLE MASTER ADMIN AUDIT LOGS
     // =========================================================================
     match /audit_logs/{logId} {
@@ -1144,19 +1409,25 @@ service cloud.firestore {
         && isMasterAdmin()
         && isValidAuditLog(incoming())
         && incoming().actorUid == request.auth.uid
-        && incoming().actorEmail == request.auth.token.email
+        && incoming().actorEmail == request.auth.token.get('email', '')
         && incoming().createdAt == request.time;
       allow update, delete: if false;
     }
 
     // =========================================================================
-    // 6. PHYSICAL NFC CARDS (BATCH PROVISIONING & TAP-TO-ACTIVATE)
+    // 6. PHYSICAL NFC CARDS (ISOLATED PRIVATE READS + TENANT-OWNED ACTIVATION)
     // =========================================================================
     match /cards/{cardId} {
-      allow get: if isValidId(cardId);
+      // Prevent leaking ownerUid, tenantId, notes, or batchLabel to public/other users;
+      // anonymous NFC tap-resolution runs exclusively via backend /api/public/cards/:cardId
+      allow get: if isValidId(cardId)
+        && (
+          isMasterAdmin()
+          || (isVerifiedUser() && resource != null && existing().get('ownerUid', '') == request.auth.uid)
+        );
 
       allow list: if isMasterAdmin()
-        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+        || (isVerifiedUser() && resource.data.get('ownerUid', '') == request.auth.uid);
 
       allow create: if isValidId(cardId)
         && isMasterAdmin()
@@ -1180,13 +1451,16 @@ service cloud.firestore {
           )
           || (
             isVerifiedUser()
-            && existing().isActivated == false
+            && existing().get('isActivated', true) == false
             && incoming().isActivated == true
             && incoming().ownerUid == request.auth.uid
-            && incoming().tenantId == request.auth.uid
+            && isValidId(incoming().tenantId)
+            && exists(/databases/$(database)/documents/tenants/$(incoming().tenantId))
+            && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.get('ownerUid', '') == request.auth.uid
+            && isTenantActive(incoming().tenantId)
             && isValidSlug(incoming().linkedSlug)
             && exists(/databases/$(database)/documents/public_profiles/$(incoming().linkedSlug))
-            && get(/databases/$(database)/documents/public_profiles/$(incoming().linkedSlug)).data.ownerUid == request.auth.uid
+            && get(/databases/$(database)/documents/public_profiles/$(incoming().linkedSlug)).data.get('ownerUid', '') == request.auth.uid
             && incoming().activatedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'isActivated', 'linkedSlug', 'ownerUid', 'tenantId', 'activatedAt', 'updatedAt'
@@ -1202,10 +1476,10 @@ service cloud.firestore {
     // =========================================================================
     match /invoices/{invoiceId} {
       allow get: if isValidId(invoiceId)
-        && (isMasterAdmin() || (isSignedIn() && resource != null && existing().ownerUid == request.auth.uid));
+        && (isMasterAdmin() || (isVerifiedUser() && resource != null && existing().get('ownerUid', '') == request.auth.uid));
 
       allow list: if isMasterAdmin()
-        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+        || (isVerifiedUser() && resource.data.get('ownerUid', '') == request.auth.uid);
 
       allow create: if isValidId(invoiceId)
         && isMasterAdmin()
@@ -1226,6 +1500,75 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(invoiceId) && isMasterAdmin();
+    }
+
+    // =========================================================================
+    // 8. ACCOUNT DELETION REQUESTS (OWNER CREATE/READ, MASTER REVIEW)
+    // =========================================================================
+    match /deletion_requests/{requestId} {
+      allow get: if isValidId(requestId)
+        && (
+          isMasterAdmin()
+          || (isVerifiedUser() && resource != null && existing().get('ownerUid', '') == request.auth.uid)
+        );
+
+      allow list: if isMasterAdmin()
+        || (isVerifiedUser() && resource.data.get('ownerUid', '') == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isValidDeletionRequest(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().requestStatus == 'pending'
+        && incoming().adminReply == ''
+        && isVerifiedUser()
+        && incoming().ownerUid == request.auth.uid
+        && incoming().ownerEmail == request.auth.token.get('email', '')
+        && exists(/databases/$(database)/documents/tenants/$(incoming().tenantId))
+        && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.get('ownerUid', '') == request.auth.uid
+        && get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.get('slug', '') == incoming().slug;
+
+      allow update: if isValidId(requestId)
+        && isMasterAdmin()
+        && isValidDeletionRequest(incoming())
+        && incoming().tenantId == existing().tenantId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().slug == existing().slug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'requestStatus', 'adminReply', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(requestId) && isMasterAdmin();
+    }
+
+    // =========================================================================
+    // 9. PUBLIC CONTENT REPORTS (VISITOR CREATE ON ACTIVE PROFILE, MASTER TRIAGE)
+    // =========================================================================
+    match /content_reports/{reportId} {
+      allow get, list: if isMasterAdmin();
+
+      allow create: if isValidId(reportId)
+        && isValidContentReport(incoming())
+        && isProfileActive(incoming().slug)
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(reportId)
+        && isMasterAdmin()
+        && isValidContentReport(incoming())
+        && incoming().slug == existing().slug
+        && incoming().reason == existing().reason
+        && incoming().details == existing().details
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(reportId) && isMasterAdmin();
     }
   }
 }

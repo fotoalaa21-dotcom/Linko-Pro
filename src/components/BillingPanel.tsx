@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   createRenewalRequest,
   DEFAULT_PLATFORM_SETTINGS,
+  fetchTenantBillingProfile,
   formatTimestampDate,
   getDaysRemaining,
   isTenantSubscriptionActive,
@@ -10,6 +11,7 @@ import {
   PlatformSettingsDoc,
   RenewalRequestDoc,
   SaasPlanId,
+  saveTenantBillingProfile,
   TenantDoc,
 } from '../firebase/saasService';
 import { AppLang, formatAlaaPrice, pickLang, sanitizeTryRate } from '../utils/i18n';
@@ -220,40 +222,64 @@ export const BillingPanel: React.FC<BillingPanelProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('alaa_reklam_store');
   const [showFullComparison, setShowFullComparison] = useState(false);
 
-  const storageKey = `linkin_tax_invoice_v1_${tenantDoc?.id || 'guest'}`;
-  const [invoiceForm, setInvoiceForm] = useState<TaxInvoiceFormState>(() => {
-    if (typeof window === 'undefined') return DEFAULT_INVOICE_FORM;
-    try {
-      const saved = window.localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Partial<TaxInvoiceFormState>;
-        return { ...DEFAULT_INVOICE_FORM, ...parsed };
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return DEFAULT_INVOICE_FORM;
-  });
+  const [invoiceForm, setInvoiceForm] = useState<TaxInvoiceFormState>(() => DEFAULT_INVOICE_FORM);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      const saved = window.localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Partial<TaxInvoiceFormState>;
-        setInvoiceForm((prev) => ({ ...prev, ...parsed }));
-      } else if (tenantDisplayName) {
-        const chunks = tenantDisplayName.trim().split(/\s+/);
+    let active = true;
+    const applyDisplayFallback = () => {
+      if (!tenantDisplayName) return;
+      const chunks = tenantDisplayName.trim().split(/\s+/);
+      setInvoiceForm((prev) => ({
+        ...prev,
+        firstName: prev.firstName || chunks[0] || '',
+        lastName: prev.lastName || chunks.slice(1).join(' ') || '',
+      }));
+    };
+
+    if (!tenantDoc?.id || isDemoMode) {
+      applyDisplayFallback();
+      return () => {
+        active = false;
+      };
+    }
+
+    void fetchTenantBillingProfile(tenantDoc.id)
+      .then((profile) => {
+        if (!active) return;
+        if (!profile) {
+          applyDisplayFallback();
+          return;
+        }
+        const matchedCountry = COUNTRY_OPTIONS.find((c) => c.code === profile.country);
+        const dial = matchedCountry?.dial || '+90';
+        const rawPhone = (profile.phone || '').trim();
+        const phoneWithoutDial = rawPhone.startsWith(dial)
+          ? rawPhone.slice(dial.length).trim()
+          : rawPhone;
         setInvoiceForm((prev) => ({
           ...prev,
-          firstName: prev.firstName || chunks[0] || '',
-          lastName: prev.lastName || chunks.slice(1).join(' ') || '',
+          entityType: profile.isCorporate ? 'company' : 'individual',
+          country: profile.country || prev.country,
+          phoneCode: dial,
+          phoneNumber: phoneWithoutDial || prev.phoneNumber,
+          firstName: profile.firstName || prev.firstName,
+          lastName: profile.lastName || prev.lastName,
+          companyName: profile.companyName || '',
+          taxOffice: profile.taxOffice || '',
+          taxNumber: profile.taxNumber || '',
+          address: profile.addressLine || '',
+          city: profile.city || '',
+          region: profile.district || '',
         }));
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }, [storageKey, tenantDisplayName]);
+      })
+      .catch(() => {
+        if (active) applyDisplayFallback();
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [tenantDoc?.id, tenantDisplayName, isDemoMode]);
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -379,25 +405,41 @@ export const BillingPanel: React.FC<BillingPanelProps> = ({
       return;
     }
 
-    // Persist invoice profile locally so returning users don't retype address/tax details
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(invoiceForm));
-    } catch {
-      // Ignore storage errors
-    }
-
     if (!tenantDoc || isDemoMode) {
       setFeedback({
         type: 'error',
         text: isAr
-          ? 'تم حفظ معلومات الفاتورة محلياً. إرسال طلب التفعيل متاح للحسابات المسجلة بعد تسجيل الدخول.'
-          : 'Invoice details saved locally. Submitting orders requires a signed-in account.',
+          ? 'حفظ بيانات الفاتورة الضريبية وإرسال طلب التفعيل متاحان للحسابات المسجلة بعد تسجيل الدخول.'
+          : 'Saving tax invoice details and submitting orders require a signed-in account.',
       });
       return;
     }
 
     setSubmitting(true);
     try {
+      const fullAddressLine = [
+        invoiceForm.address.trim(),
+        invoiceForm.addressLine2.trim(),
+        invoiceForm.postalCode.trim(),
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      await saveTenantBillingProfile(tenantDoc.id, {
+        isCorporate: invoiceForm.entityType === 'company',
+        firstName: invoiceForm.firstName.trim(),
+        lastName: invoiceForm.lastName.trim(),
+        phone: `${invoiceForm.phoneCode}${invoiceForm.phoneNumber.trim()}`,
+        email: tenantDoc.ownerEmail || '',
+        country: invoiceForm.country,
+        city: invoiceForm.city.trim(),
+        district: invoiceForm.region.trim(),
+        addressLine: fullAddressLine,
+        companyName: invoiceForm.entityType === 'company' ? invoiceForm.companyName.trim() : '',
+        taxOffice: invoiceForm.entityType === 'company' ? invoiceForm.taxOffice.trim() : '',
+        taxNumber: invoiceForm.entityType === 'company' ? invoiceForm.taxNumber.trim() : '',
+      });
+
       const compactNote = buildCompactInvoiceNote(
         isAr ? selectedPlan.nameAr : selectedPlan.nameEn,
         duration,

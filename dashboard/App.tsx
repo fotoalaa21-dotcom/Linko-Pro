@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Dashboard, DashboardTab } from '../src/components/Dashboard';
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react';
+import type { DashboardTab } from '../src/components/Dashboard';
 import { LoginPortal } from '../src/components/LoginPortal';
-import { TenantOnboarding } from '../src/components/TenantOnboarding';
 import { SubscriptionBanner } from '../src/components/SubscriptionBanner';
+import { ErrorBoundary } from '../src/components/ErrorBoundary';
+import { LinkoBrandMark } from '../src/components/LinkoBrandMark';
 import { useFirebaseAuth } from '../src/firebase/authContext';
 import {
   DEFAULT_PLATFORM_SETTINGS,
@@ -27,12 +28,20 @@ import { sanitizeTemplateSlug } from '../src/utils/templatePreview';
 import { AppLang, detectInitialLanguage, persistLanguage, pickLang } from '../src/utils/i18n';
 import {
   applyBrandFavicon,
-  performSsoCodeSignIn,
   syncMainSiteSubscriptionStatus,
 } from '../src/utils/mainSiteSync';
+import { lazyWithRetry } from '../src/utils/lazyWithRetry';
+import { useAuthReadyTimeout, useDocumentLanguageSync, useSsoCodeExchange } from '../src/utils/useAppShell';
 import { readTabFromSearch, useUnsavedChangesWarning } from '../src/utils/smartNav';
 import { LangSwitcher } from '../src/components/LangSwitcher';
 import { AlertCircle, Eye, ShieldCheck, LogOut, Loader2 } from 'lucide-react';
+
+const Dashboard = lazyWithRetry(() =>
+  import('../src/components/Dashboard').then((m) => ({ default: m.Dashboard }))
+);
+const TenantOnboarding = lazyWithRetry(() =>
+  import('../src/components/TenantOnboarding').then((m) => ({ default: m.TenantOnboarding }))
+);
 
 export default function AccountDashboardApp() {
   const { user, authReady, isMasterAdmin, isVerified, logout } = useFirebaseAuth();
@@ -55,21 +64,11 @@ export default function AccountDashboardApp() {
   const [refreshingSubStatus, setRefreshingSubStatus] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string>('');
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const loadedTenantIdRef = useRef<string>('');
 
-  const [initialSsoPayload] = useState<{ code: string; slug?: string } | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const params = new URLSearchParams(window.location.search);
-    const code = (params.get('sso_code') || '').trim();
-    if (!code) return null;
-    const slug = sanitizeSlug(params.get('slug') || '', '');
-    return { code, ...(slug ? { slug } : {}) };
-  });
-  const [ssoState, setSsoState] = useState<'idle' | 'verifying' | 'error'>(() =>
-    initialSsoPayload ? 'verifying' : 'idle'
-  );
-  const [ssoError, setSsoError] = useState<string>('');
-  const ssoExchangeStartedRef = useRef<boolean>(false);
+  const { ssoState, ssoError, setSsoState } = useSsoCodeExchange();
+  const authTimedOut = useAuthReadyTimeout(!authReady || ssoState === 'verifying', 6000);
 
   const initialRequestedSlug =
     typeof window !== 'undefined'
@@ -110,10 +109,7 @@ export default function AccountDashboardApp() {
       ? readTabFromSearch(allowedTabs) ?? undefined
       : undefined;
 
-  useEffect(() => {
-    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-    document.documentElement.lang = lang;
-  }, [lang]);
+  useDocumentLanguageSync(lang);
 
   useEffect(() => {
     void fetchPlatformSettings().then((settings) => {
@@ -121,41 +117,6 @@ export default function AccountDashboardApp() {
       applyBrandFavicon(settings.brandIconUrl || settings.brandLogoUrl);
     });
   }, []);
-
-  useEffect(() => {
-    if (!initialSsoPayload) return;
-    try {
-      const currentUrl = new URL(window.location.href);
-      if (currentUrl.searchParams.has('sso_code')) {
-        currentUrl.searchParams.delete('sso_code');
-        const nextSearch = currentUrl.searchParams.toString();
-        window.history.replaceState(
-          null,
-          '',
-          `${currentUrl.pathname}${nextSearch ? `?${nextSearch}` : ''}${currentUrl.hash}`
-        );
-      }
-    } catch {
-      // ignore history errors
-    }
-    if (ssoExchangeStartedRef.current) return;
-    ssoExchangeStartedRef.current = true;
-
-    void (async () => {
-      try {
-        const res = await performSsoCodeSignIn(initialSsoPayload.code, initialSsoPayload.slug);
-        if (!res.ok) {
-          setSsoError(res.error || '');
-          setSsoState('error');
-          return;
-        }
-        setSsoState('idle');
-      } catch {
-        setSsoError('');
-        setSsoState('error');
-      }
-    })();
-  }, [initialSsoPayload]);
 
   const loadWorkspace = useCallback(async () => {
     if (ssoState !== 'idle') return;
@@ -454,29 +415,48 @@ export default function AccountDashboardApp() {
   }, [tenantDoc, refreshingSubStatus, lang, user?.uid]);
 
   const handleLogout = async () => {
-    await logout();
+    if (hasUnsavedChanges) {
+      const confirmed = window.confirm(
+        pickLang(
+          lang,
+          'لديك تعديلات غير محفوظة. هل تريد تسجيل الخروج وتجاهل التعديلات؟',
+          'You have unsaved changes. Sign out and discard changes?',
+          'Kaydedilmemiş değişiklikleriniz var. Çıkış yapıp değişiklikleri silmek istiyor musunuz?'
+        )
+      );
+      if (!confirmed) return;
+    }
+    setIsLoggingOut(true);
     setTenantDoc(null);
-    window.location.href = '/';
+    setTenantProfile(INITIAL_TENANT_PROFILE);
+    setSavedLinkIds([]);
+    setRenewalRequests([]);
+    setLastSavedSnapshot('');
+    loadedTenantIdRef.current = '';
+    await logout('/');
   };
 
   const isMasterManagingOther = Boolean(isMasterAdmin && tenantDoc && tenantDoc.ownerUid !== user?.uid);
   const canEdit = Boolean(tenantDoc && (isMasterManagingOther || isTenantSubscriptionActive(tenantDoc)));
   const hasUnsavedChanges = useMemo(() => {
-    if (!tenantDoc || !lastSavedSnapshot || loadedTenantIdRef.current !== tenantDoc.id) return false;
+    if (isLoggingOut || !tenantDoc || !lastSavedSnapshot || loadedTenantIdRef.current !== tenantDoc.id) return false;
     return JSON.stringify(tenantProfile) !== lastSavedSnapshot;
-  }, [tenantDoc, lastSavedSnapshot, tenantProfile]);
+  }, [isLoggingOut, tenantDoc, lastSavedSnapshot, tenantProfile]);
 
   useUnsavedChangesWarning(
-    hasUnsavedChanges,
-    isAr
-      ? 'لديك تعديلات غير محفوظة. هل أنت متأكد من مغادرة الصفحة؟'
-      : 'You have unsaved changes. Are you sure you want to leave this page?'
+    hasUnsavedChanges && !isLoggingOut,
+    pickLang(
+      lang,
+      'لديك تعديلات غير محفوظة. هل أنت متأكد من مغادرة الصفحة؟',
+      'You have unsaved changes. Are you sure you want to leave this page?',
+      'Kaydedilmemiş değişiklikleriniz var. Sayfadan çıkmak istediğinizden emin misiniz?'
+    )
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between selection:bg-pink-500/20 selection:text-pink-900">
+    <div className="min-h-screen bg-[#FFF5F7] text-slate-900 flex flex-col justify-between selection:bg-pink-500/20 selection:text-pink-900">
       {/* Top Header */}
-      <header className="sticky top-0 z-50 bg-white/95 border-b border-slate-200 backdrop-blur-xl px-4 sm:px-6 py-3 shadow-xs">
+      <header className="sticky top-0 z-50 bg-white/95 border-b border-pink-100 backdrop-blur-xl px-4 sm:px-6 py-3 shadow-xs">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             {platformSettings.brandLogoUrl || platformSettings.brandIconUrl ? (
@@ -488,9 +468,7 @@ export default function AccountDashboardApp() {
                 className="h-9 w-auto max-w-[130px] object-contain rounded-xl"
               />
             ) : (
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-pink-600 via-rose-500 to-amber-500 flex items-center justify-center font-black text-white text-sm shadow-sm shrink-0">
-                L1
-              </div>
+              <LinkoBrandMark className="w-9 h-9" />
             )}
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -584,8 +562,8 @@ export default function AccountDashboardApp() {
       {/* Main Content */}
       <main className="flex-grow">
         {!authReady || ssoState === 'verifying' || loadingWorkspace ? (
-          <div className="flex items-center justify-center py-24">
-            <div className="flex flex-col items-center gap-3 text-slate-500">
+          <div className="flex items-center justify-center py-24 px-4">
+            <div className="flex flex-col items-center gap-3 text-slate-500 text-center">
               <Loader2 className="w-8 h-8 animate-spin text-pink-600" />
               <span className="text-xs font-bold">
                 {ssoState === 'verifying'
@@ -595,10 +573,30 @@ export default function AccountDashboardApp() {
                       'Verifying your Alaa Reklam Single Sign-On...',
                       'Alaa Reklam Tek Oturum Açma doğrulanıyor...'
                     )
-                  : isAr
-                    ? 'جاري تحميل مساحة عملك الآمنة...'
-                    : 'Loading your isolated workspace...'}
+                  : pickLang(
+                      lang,
+                      'جاري تحميل مساحة عملك الآمنة...',
+                      'Loading your isolated workspace...',
+                      'Güvenli çalışma alanınız yükleniyor...'
+                    )}
               </span>
+              {authTimedOut && (
+                <div className="flex items-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="px-4 py-2 rounded-xl bg-pink-600 hover:bg-pink-700 text-white text-xs font-extrabold transition cursor-pointer"
+                  >
+                    {pickLang(lang, 'إعادة المحاولة', 'Retry', 'Tekrar Dene')}
+                  </button>
+                  <a
+                    href="/"
+                    className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold transition"
+                  >
+                    {pickLang(lang, 'الرئيسية', 'Home', 'Ana Sayfa')}
+                  </a>
+                </div>
+              )}
             </div>
           </div>
         ) : ssoState === 'error' ? (
@@ -661,21 +659,31 @@ export default function AccountDashboardApp() {
             </a>
           </div>
         ) : !tenantDoc ? (
-          <TenantOnboarding
-            user={user}
-            lang={lang}
-            initialSlug={initialRequestedSlug}
-            initialTemplateId={initialRequestedTemplate}
-            platformSettings={platformSettings}
-            onCreated={(t, p) => {
-              try {
-                window.localStorage.removeItem('linkin_preselected_template');
-              } catch {
-                // ignore
+          <ErrorBoundary>
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-24">
+                  <Loader2 className="w-8 h-8 animate-spin text-pink-600" />
+                </div>
               }
-              void handleOnboardingCreated(t, p);
-            }}
-          />
+            >
+              <TenantOnboarding
+                user={user}
+                lang={lang}
+                initialSlug={initialRequestedSlug}
+                initialTemplateId={initialRequestedTemplate}
+                platformSettings={platformSettings}
+                onCreated={(t, p) => {
+                  try {
+                    window.localStorage.removeItem('linkin_preselected_template');
+                  } catch {
+                    // ignore
+                  }
+                  void handleOnboardingCreated(t, p);
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : (
           <div className="space-y-2">
             <SubscriptionBanner
@@ -692,27 +700,37 @@ export default function AccountDashboardApp() {
             />
 
             <div className={!canEdit ? 'opacity-90' : ''}>
-              <Dashboard
-                tenant={tenantProfile}
-                setTenant={setTenantProfile}
-                lang={lang}
-                setLang={setLang}
-                userEmail={user.email || tenantDoc.ownerEmail}
-                tenantPlanRaw={tenantDoc.plan}
-                tenantId={tenantDoc.id}
-                tenantDoc={tenantDoc}
-                renewalRequests={renewalRequests}
-                onRefreshRequests={() => void refreshRequests()}
-                isRefreshingStatus={refreshingSubStatus}
-                onCheckSubscriptionStatus={() => void handleCheckSubscriptionStatus()}
-                platformSettings={platformSettings}
-                canEdit={canEdit}
-                isMasterManaging={isMasterManagingOther}
-                initialTab={initialTab}
-                onLogout={() => void handleLogout()}
-                onRefreshAnalytics={handleRefreshAnalytics}
-                hasUnsavedChanges={hasUnsavedChanges}
-              />
+              <ErrorBoundary>
+                <Suspense
+                  fallback={
+                    <div className="flex items-center justify-center py-24">
+                      <Loader2 className="w-8 h-8 animate-spin text-pink-600" />
+                    </div>
+                  }
+                >
+                  <Dashboard
+                    tenant={tenantProfile}
+                    setTenant={setTenantProfile}
+                    lang={lang}
+                    setLang={setLang}
+                    userEmail={user.email || tenantDoc.ownerEmail}
+                    tenantPlanRaw={tenantDoc.plan}
+                    tenantId={tenantDoc.id}
+                    tenantDoc={tenantDoc}
+                    renewalRequests={renewalRequests}
+                    onRefreshRequests={() => void refreshRequests()}
+                    isRefreshingStatus={refreshingSubStatus}
+                    onCheckSubscriptionStatus={() => void handleCheckSubscriptionStatus()}
+                    platformSettings={platformSettings}
+                    canEdit={canEdit}
+                    isMasterManaging={isMasterManagingOther}
+                    initialTab={initialTab}
+                    onLogout={() => void handleLogout()}
+                    onRefreshAnalytics={handleRefreshAnalytics}
+                    hasUnsavedChanges={hasUnsavedChanges}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           </div>
         )}

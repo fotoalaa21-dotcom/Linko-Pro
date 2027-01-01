@@ -128,10 +128,18 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           <button
             type="button"
-            onClick={() => scrollToSection('features')}
+            onClick={() => scrollToSection('how-it-works')}
             className="px-3.5 py-2 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
           >
-            {pickLang(lang, 'المميزات', 'Features', 'Özellikler')}
+            {pickLang(lang, 'كيف يعمل', 'How It Works', 'Nasıl Çalışır')}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => scrollToSection('products')}
+            className="px-3.5 py-2 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+          >
+            {pickLang(lang, 'المنتجات الذكية', 'Smart Products', 'Akıllı Ürünler')}
           </button>
 
           <button
@@ -147,15 +155,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => scrollToSection('pricing')}
             className="px-3.5 py-2 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
           >
-            {pickLang(lang, 'الباقات والأسعار', 'Pricing', 'Paketler')}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => scrollToSection('faq')}
-            className="px-3.5 py-2 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-          >
-            {pickLang(lang, 'الأسئلة الشائعة', 'FAQ', 'SSS')}
+            {pickLang(lang, 'الأسعار', 'Pricing', 'Paketler')}
           </button>
         </nav>
 
@@ -222,11 +222,19 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => scrollToSection('features')}
+            onClick={() => scrollToSection('how-it-works')}
             className="w-full px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-pink-50 dark:hover:bg-pink-500/10 hover:text-pink-700 flex items-center gap-2 cursor-pointer"
           >
             <Zap className="w-4 h-4 text-pink-600" />
-            <span>{pickLang(lang, 'المميزات', 'Features', 'Özellikler')}</span>
+            <span>{pickLang(lang, 'كيف يعمل', 'How It Works', 'Nasıl Çalışır')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollToSection('products')}
+            className="w-full px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-pink-50 dark:hover:bg-pink-500/10 hover:text-pink-700 flex items-center gap-2 cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4 text-rose-500" />
+            <span>{pickLang(lang, 'المنتجات الذكية', 'Smart Products', 'Akıllı Ürünler')}</span>
           </button>
           <button
             type="button"
@@ -242,7 +250,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="w-full px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-pink-50 dark:hover:bg-pink-500/10 hover:text-pink-700 flex items-center gap-2 cursor-pointer"
           >
             <CreditCard className="w-4 h-4 text-pink-600" />
-            <span>{pickLang(lang, 'الباقات والأسعار', 'Pricing', 'Paketler')}</span>
+            <span>{pickLang(lang, 'الأسعار', 'Pricing', 'Paketler')}</span>
           </button>
           <button
             type="button"

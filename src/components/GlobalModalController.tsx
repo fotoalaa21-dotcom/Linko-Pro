@@ -20,15 +20,26 @@ function triggerCloseOnModal(modal: HTMLElement): boolean {
   return false;
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableInside(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => el.offsetParent !== null || window.getComputedStyle(el).position === 'fixed'
+  );
+}
+
 /**
  * GlobalModalController
  * - Locks background page scrolling while any dialog/drawer is open.
+ * - Traps Tab / Shift+Tab keyboard focus inside the active dialog and restores focus on close.
  * - Closes the topmost modal on Escape key press.
  * - Integrates cleanly with mobile Back button (history popstate) without breaking regular navigation.
  */
 export const GlobalModalController: React.FC = () => {
   const hasPushedStateRef = useRef(false);
   const originalOverflowRef = useRef<string>('');
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
@@ -39,6 +50,7 @@ export const GlobalModalController: React.FC = () => {
       const isOpen = Boolean(top);
 
       if (isOpen && !wasOpenRef.current) {
+        lastFocusedRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         originalOverflowRef.current = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
         try {
@@ -53,6 +65,10 @@ export const GlobalModalController: React.FC = () => {
         } catch {
           // Ignore sandboxed history errors
         }
+        if (top && !top.contains(document.activeElement)) {
+          const focusables = getFocusableInside(top);
+          focusables[0]?.focus({ preventScroll: true });
+        }
       } else if (!isOpen && wasOpenRef.current) {
         document.body.style.overflow = originalOverflowRef.current;
         if (hasPushedStateRef.current && window.history.state?.__lpModalGuard) {
@@ -63,6 +79,11 @@ export const GlobalModalController: React.FC = () => {
             // Ignore sandboxed history errors
           }
         }
+        const prev = lastFocusedRef.current;
+        lastFocusedRef.current = null;
+        if (prev && prev.isConnected) {
+          prev.focus({ preventScroll: true });
+        }
       }
 
       wasOpenRef.current = isOpen;
@@ -72,11 +93,36 @@ export const GlobalModalController: React.FC = () => {
     observer.observe(document.body, { childList: true, subtree: true });
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
       const top = getTopModal();
       if (!top) return;
-      if (triggerCloseOnModal(top)) {
-        e.stopPropagation();
+
+      if (e.key === 'Escape') {
+        if (triggerCloseOnModal(top)) {
+          e.stopPropagation();
+        }
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        const focusables = getFocusableInside(top);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === first || !top.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (!active || active === last || !top.contains(active)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       }
     };
 

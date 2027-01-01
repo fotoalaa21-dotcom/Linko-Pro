@@ -17,7 +17,7 @@
         ]
       },
       {
-        "source": "/assets/@(templates|aistudio)/**/*.@(webp|avif|png|jpg|jpeg|gif|svg|ico)",
+        "source": "/assets/templates/**/*.@(webp|avif|png|jpg|jpeg|gif|svg|ico)",
         "headers": [
           {
             "key": "Cache-Control",
@@ -36,6 +36,13 @@
       }
     ],
     "rewrites": [
+      {
+        "source": "/api/**",
+        "run": {
+          "serviceId": "linko-pro",
+          "region": "europe-west1"
+        }
+      },
       {
         "source": "/master-admin/**",
         "destination": "/master-admin/index.html"
@@ -63,6 +70,7 @@
     ]
   },
   "firestore": {
+    "database": "ai-studio-linkin1pro-v2",
     "rules": "firestore.rules"
   }
 }

@@ -343,6 +343,41 @@
           "type": "boolean",
           "description": "Whether paid plans hide the company branding footer"
         },
+        "enablePageSearch": {
+          "type": "boolean",
+          "description": "Whether the visitor link search bar is displayed on the public bio page"
+        },
+        "showDesktopQr": {
+          "type": "boolean",
+          "description": "Whether the floating QR code card is displayed on desktop views"
+        },
+        "faviconUrl": {
+          "type": "string",
+          "maxLength": 16000,
+          "description": "Optional custom favicon HTTPS URL or compressed <=64px data URI"
+        },
+        "enablePwaInstall": {
+          "type": "boolean",
+          "description": "Whether visitors can install the public bio page as a web app"
+        },
+        "publicDefaultLang": {
+          "type": "string",
+          "enum": ["ar", "en", "tr"],
+          "description": "Default display language for the public bio page"
+        },
+        "publicAdditionalLangs": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "string",
+            "enum": ["ar", "en", "tr"]
+          },
+          "description": "Additional languages offered in the public page language switcher"
+        },
+        "showPublicLangSwitcher": {
+          "type": "boolean",
+          "description": "Whether the language switcher pill appears on the public bio page"
+        },
         "customDomain": {
           "type": "string",
           "maxLength": 120,
@@ -1071,6 +1106,68 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "views", "updatedAt"]
+    },
+    "TenantBillingProfile": {
+      "title": "TenantBillingProfile",
+      "description": "Private billing and tax invoice profile stored strictly in Firestore under tenants/{tenantId}/private/billing_profile (never in browser localStorage).",
+      "type": "object",
+      "properties": {
+        "isCorporate": { "type": "boolean" },
+        "firstName": { "type": "string", "maxLength": 80 },
+        "lastName": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "addressLine": { "type": "string", "maxLength": 300 },
+        "companyName": { "type": "string", "maxLength": 140 },
+        "taxOffice": { "type": "string", "maxLength": 120 },
+        "taxNumber": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "isCorporate",
+        "firstName",
+        "lastName",
+        "phone",
+        "email",
+        "country",
+        "city",
+        "district",
+        "addressLine",
+        "companyName",
+        "taxOffice",
+        "taxNumber",
+        "updatedAt"
+      ]
+    },
+    "DomainRequest": {
+      "title": "DomainRequest",
+      "description": "Dedicated custom domain binding request submitted by an active tenant owner and processed by Master Admin without creating zero-amount subscription orders.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 48, "pattern": "^[a-z0-9_\\-]+$" },
+        "domain": { "type": "string", "minLength": 3, "maxLength": 120, "pattern": "^[a-z0-9][a-z0-9.-]*\\.[a-z]{2,}$" },
+        "requestStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminReply": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tenantId",
+        "ownerUid",
+        "ownerEmail",
+        "slug",
+        "domain",
+        "requestStatus",
+        "adminReply",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1091,6 +1188,12 @@
         "$ref": "#/entities/Tenant"
       },
       "description": "Private tenant subscription records isolated by ownerUid; billing and custom domain fields are strictly protected from tenant updates."
+    },
+    "/tenants/{tenantId}/private/{docId}": {
+      "schema": {
+        "$ref": "#/entities/TenantBillingProfile"
+      },
+      "description": "Private tenant billing/tax profile isolated strictly to verified tenant owner or Master Admin."
     },
     "/custom_domains/{domain}": {
       "schema": {
@@ -1158,6 +1261,12 @@
       },
       "description": "In-platform subscription upgrade/renewal requests submitted by tenant owners and processed by Master Admin."
     },
+    "/domain_requests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/DomainRequest"
+      },
+      "description": "Custom domain binding requests submitted by active tenant owners and reviewed by Master Admin."
+    },
     "/audit_logs/{logId}": {
       "schema": {
         "$ref": "#/entities/AuditLog"
@@ -1168,13 +1277,48 @@
       "schema": {
         "$ref": "#/entities/NfcCard"
       },
-      "description": "PII-free physical NFC card registry supporting Master batch provisioning and verified user first-tap claiming."
+      "description": "Physical NFC card registry readable only by owner/Master Admin; public status resolved via sanitized backend endpoint."
     },
     "/invoices/{invoiceId}": {
       "schema": {
         "$ref": "#/entities/Invoice"
       },
       "description": "Private invoice records readable only by Master Admin or owning tenant and writable exclusively by Master Admin."
+    },
+    "/deletion_requests/{requestId}": {
+      "schema": {
+        "title": "AccountDeletionRequest",
+        "type": "object",
+        "properties": {
+          "tenantId": { "type": "string", "maxLength": 128 },
+          "ownerUid": { "type": "string", "maxLength": 128 },
+          "ownerEmail": { "type": "string", "maxLength": 160 },
+          "slug": { "type": "string", "maxLength": 48 },
+          "reason": { "type": "string", "maxLength": 200 },
+          "requestStatus": { "type": "string", "enum": ["pending", "approved", "rejected", "completed"] },
+          "adminReply": { "type": "string", "maxLength": 500 },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["tenantId", "ownerUid", "ownerEmail", "slug", "reason", "requestStatus", "adminReply", "createdAt", "updatedAt"]
+      },
+      "description": "Tenant account deletion requests submitted by verified owners and reviewed by Master Admin."
+    },
+    "/content_reports/{reportId}": {
+      "schema": {
+        "title": "ContentReport",
+        "type": "object",
+        "properties": {
+          "slug": { "type": "string", "maxLength": 48 },
+          "reason": { "type": "string", "enum": ["spam", "impersonation", "inappropriate"] },
+          "details": { "type": "string", "maxLength": 500 },
+          "status": { "type": "string", "enum": ["pending", "reviewed", "dismissed", "actioned"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["slug", "reason", "details", "status", "createdAt", "updatedAt"]
+      },
+      "description": "Abuse and content reports submitted by visitors on active public bio pages; readable and triaged exclusively by Master Admin."
     }
   }
 }

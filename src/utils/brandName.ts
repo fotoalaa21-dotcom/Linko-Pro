@@ -11,17 +11,17 @@ function collapseConsecutiveDuplicateWords(input: string): string {
   return result.join(' ');
 }
 
-export function formatBrandDisplayName(rawName?: string | null, fallback = 'Linko pro'): string {
+export function formatBrandDisplayName(rawName?: string | null, fallback = 'Linko Pro'): string {
   const cleaned = collapseConsecutiveDuplicateWords(typeof rawName === 'string' ? rawName : '');
   if (!cleaned) return fallback;
   if (/^link(?:in1?|o)?(?:\s+pro)*$/i.test(cleaned)) {
-    return 'Linko pro';
+    return 'Linko Pro';
   }
   return cleaned;
 }
 
 export function splitBrandWordmark(rawName?: string | null): { main: string; highlight: string } {
-  const display = formatBrandDisplayName(rawName, 'Linko pro');
+  const display = formatBrandDisplayName(rawName, 'Linko Pro');
   const words = display.split(/\s+/).filter(Boolean);
   if (words.length >= 2 && words[words.length - 1].toLowerCase() === 'pro') {
     return {

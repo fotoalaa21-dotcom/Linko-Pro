@@ -18,6 +18,7 @@ import {
   FeedbackPromptBanner,
 } from './DashboardBanners';
 import { BrandIcon } from './BrandIcons';
+import { ErrorBoundary } from './ErrorBoundary';
 
 const AnalyticsPanel = lazy(() =>
   import('./AnalyticsPanel').then((m) => ({ default: m.AnalyticsPanel }))
@@ -63,6 +64,7 @@ import {
   AppLang,
   INTERFACE_LANGUAGES,
   InterfaceLangCode,
+  formatAlaaPrice,
   getInterfaceLangMeta,
   getSavedInterfaceLang,
   persistLanguage,
@@ -72,8 +74,10 @@ import {
 } from '../utils/i18n';
 import { useFirebaseAuth } from '../firebase/authContext';
 import {
-  createRenewalRequest,
+  createDomainBindingRequest,
   deleteProfileInquiry,
+  DomainRequestDoc,
+  fetchMyDomainRequests,
   fetchProfileInquiries,
   fetchPublishedPlatformTemplates,
   formatTimestampDate,
@@ -276,7 +280,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
   // Custom Domain Request State
   const [requestedCustomDomain, setRequestedCustomDomain] = useState('');
   const [submittingDomainReq, setSubmittingDomainReq] = useState(false);
+  const [domainRequests, setDomainRequests] = useState<DomainRequestDoc[]>([]);
   const [domainReqFeedback, setDomainReqFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!tenantDoc?.ownerUid || isDemoMode || activeTab !== 'custom_domain') return;
+    let active = true;
+    void fetchMyDomainRequests(tenantDoc.ownerUid)
+      .then((list) => {
+        if (active) setDomainRequests(list);
+      })
+      .catch(() => {
+        // ignore non-fatal domain list load failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [tenantDoc?.ownerUid, isDemoMode, activeTab]);
 
   const isMasterBypass = Boolean(isMasterManaging || isMasterAdmin);
   const featureFlags = resolveTenantFeatureFlags(
@@ -332,6 +352,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [siteLanguage, setSiteLanguage] = useState<InterfaceLangCode>(() => getSavedInterfaceLang(lang));
   const [newLangSelect, setNewLangSelect] = useState<InterfaceLangCode>('en');
   const [showPublicLangSwitcher, setShowPublicLangSwitcher] = useState<boolean>(() => {
+    if (typeof tenant.showPublicLangSwitcher === 'boolean') {
+      return tenant.showPublicLangSwitcher;
+    }
     const saved = readPersistedPageSettings(tenant.slug);
     return Boolean(saved.showPublicLangSwitcher);
   });
@@ -339,10 +362,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
     Array<{ id: InterfaceLangCode; name: string; flag: string; isDefault: boolean; isPublished: boolean }>
   >(() => {
     const saved = readPersistedPageSettings(tenant.slug);
-    const defaultCode: InterfaceLangCode = saved.publicDefaultLang || 'ar';
-    const extras = Array.isArray(saved.publicAdditionalLangs)
-      ? saved.publicAdditionalLangs.filter((c) => c !== defaultCode)
-      : [];
+    const defaultCode: InterfaceLangCode =
+      tenant.publicDefaultLang || saved.publicDefaultLang || 'ar';
+    const rawExtras = Array.isArray(tenant.publicAdditionalLangs)
+      ? tenant.publicAdditionalLangs
+      : Array.isArray(saved.publicAdditionalLangs)
+        ? saved.publicAdditionalLangs
+        : [];
+    const extras = rawExtras.filter((c) => c !== defaultCode);
     const defaultMeta = getInterfaceLangMeta(defaultCode);
     const list = [
       { id: defaultMeta.code, name: defaultMeta.nativeLabel, flag: defaultMeta.flag, isDefault: true, isPublished: true },
@@ -366,14 +393,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [domainAccordionSteps, setDomainAccordionSteps] = useState(true);
   const [domainFaqIndex, setDomainFaqIndex] = useState<number | null>(null);
 
-  // Keep language settings synced when switching impersonated tenant
+  // Keep language settings synced when switching impersonated tenant or Firestore doc updates
   useEffect(() => {
     const saved = readPersistedPageSettings(tenant.slug);
-    setShowPublicLangSwitcher(Boolean(saved.showPublicLangSwitcher));
-    const defaultCode: InterfaceLangCode = saved.publicDefaultLang || 'ar';
-    const extras = Array.isArray(saved.publicAdditionalLangs)
-      ? saved.publicAdditionalLangs.filter((c) => c !== defaultCode)
-      : [];
+    const nextSwitcher =
+      typeof tenant.showPublicLangSwitcher === 'boolean'
+        ? tenant.showPublicLangSwitcher
+        : Boolean(saved.showPublicLangSwitcher);
+    setShowPublicLangSwitcher(nextSwitcher);
+    const defaultCode: InterfaceLangCode =
+      tenant.publicDefaultLang || saved.publicDefaultLang || 'ar';
+    const rawExtras = Array.isArray(tenant.publicAdditionalLangs)
+      ? tenant.publicAdditionalLangs
+      : Array.isArray(saved.publicAdditionalLangs)
+        ? saved.publicAdditionalLangs
+        : [];
+    const extras = rawExtras.filter((c) => c !== defaultCode);
     const defaultMeta = getInterfaceLangMeta(defaultCode);
     const nextList = [
       { id: defaultMeta.code, name: defaultMeta.nativeLabel, flag: defaultMeta.flag, isDefault: true, isPublished: true },
@@ -385,7 +420,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
     }
     setPublishedLanguages(nextList);
-  }, [tenant.slug, tenant.ownerEmail, tenant.displayName, tenant.contactInfo.whatsapp]);
+  }, [
+    tenant.slug,
+    tenant.ownerEmail,
+    tenant.displayName,
+    tenant.contactInfo.whatsapp,
+    tenant.publicDefaultLang,
+    tenant.showPublicLangSwitcher,
+    JSON.stringify(tenant.publicAdditionalLangs || []),
+  ]);
 
   useEffect(() => {
     if (initialTab && initialTab !== 'logout') {
@@ -627,10 +670,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
     ];
     setPublishedLanguages(nextList);
     setShowPublicLangSwitcher(true);
-    const defaultLang = nextList.find((l) => l.isDefault)?.id || 'ar';
+    const defaultLang = resolveAppLangFromInterfaceLang(
+      nextList.find((l) => l.isDefault)?.id || 'ar'
+    );
+    const extras = Array.from(
+      new Set(
+        nextList
+          .filter((l) => !l.isDefault && l.isPublished)
+          .map((l) => resolveAppLangFromInterfaceLang(l.id))
+          .filter((code) => code !== defaultLang)
+      )
+    );
+    setTenant((prev) => ({
+      ...prev,
+      publicDefaultLang: defaultLang,
+      publicAdditionalLangs: extras,
+      showPublicLangSwitcher: true,
+    }));
     savePersistedPageSettings(tenant.slug, {
       publicDefaultLang: defaultLang,
-      publicAdditionalLangs: nextList.filter((l) => !l.isDefault && l.isPublished).map((l) => l.id),
+      publicAdditionalLangs: extras,
       showPublicLangSwitcher: true,
     });
     showToast();
@@ -651,12 +710,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const handleSavePublicLanguages = () => {
     const defaultItem = publishedLanguages.find((l) => l.isDefault) || publishedLanguages[0];
-    const extras = publishedLanguages
-      .filter((l) => l.id !== defaultItem.id && l.isPublished)
-      .map((l) => l.id);
+    const defaultAppLang = resolveAppLangFromInterfaceLang(defaultItem.id);
+    const extras = Array.from(
+      new Set(
+        publishedLanguages
+          .filter((l) => l.id !== defaultItem.id && l.isPublished)
+          .map((l) => resolveAppLangFromInterfaceLang(l.id))
+          .filter((code) => code !== defaultAppLang)
+      )
+    );
     const effectiveSwitcher = extras.length > 0 && showPublicLangSwitcher;
+    setTenant((prev) => ({
+      ...prev,
+      publicDefaultLang: defaultAppLang,
+      publicAdditionalLangs: extras,
+      showPublicLangSwitcher: effectiveSwitcher,
+    }));
     savePersistedPageSettings(tenant.slug, {
-      publicDefaultLang: defaultItem.id,
+      publicDefaultLang: defaultAppLang,
       publicAdditionalLangs: extras,
       showPublicLangSwitcher: effectiveSwitcher,
     });
@@ -852,11 +923,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
     setSubmittingDomainReq(true);
     try {
-      await createRenewalRequest(tenantDoc, {
-        requestedPlan: tenantDoc.plan === 'trial' ? 'pro' : tenantDoc.plan,
-        paymentMethod: 'master_direct',
-        note: `طلب ربط نطاق مخصص: ${cleanDomain}`,
-      });
+      await createDomainBindingRequest(tenantDoc, cleanDomain);
       setRequestedCustomDomain('');
       setDomainReqFeedback({
         type: 'success',
@@ -864,6 +931,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
           ? `تم إرسال طلب ربط النطاق (${cleanDomain}) إلى إدارة المنصة لتفعيله بعد توجيه الـ DNS.`
           : `Custom domain binding request (${cleanDomain}) sent to Master Admin.`,
       });
+      const updatedReqs = await fetchMyDomainRequests(tenantDoc.ownerUid).catch(() => []);
+      setDomainRequests(updatedReqs);
       onRefreshRequests?.();
     } catch {
       setDomainReqFeedback({
@@ -989,7 +1058,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 )}
               </div>
               <p className="text-[11px] text-slate-600 font-mono truncate max-w-[230px] sm:max-w-md" dir="ltr">
-                linkinpro.me/@{tenant.slug}
+                linko.alaareklam.com/@{tenant.slug}
               </p>
             </div>
           </div>
@@ -1747,72 +1816,74 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   )}
 
                   {/* 1. اختر قالب */}
-                  <Suspense fallback={<div className="h-48 rounded-2xl bg-slate-100 animate-pulse" />}>
-                    <TemplatePickerGrid
-                    templates={platformTemplates}
-                    activeTemplateKey={tenant.templateId || tenant.businessActivity}
-                    isFreePlan={isFreePlan}
-                    isMasterBypass={isMasterBypass}
-                    categoryFilter={nicheCategoryFilter}
-                    onCategoryChange={setNicheCategoryFilter}
-                    lang={lang}
-                    onSelectStyleOnly={(tmpl) => {
-                      setUpgradeTemplateNotice(null);
-                      setPreviousThemeSnapshot(tenant);
-                      setTenant((prev) => ({
-                        ...prev,
-                        templateId: tmpl.id,
-                        businessActivity: tmpl.id as any,
-                        themeId: tmpl.themeId,
-                        layoutStyle: tmpl.layoutStyle,
-                        customTheme: tmpl.accentColor ? { accentColor: tmpl.accentColor } : undefined,
-                      }));
-                      showToast(
-                        isAr
-                          ? `تم تبديل الشكل إلى قالب "${tmpl.titleAr}" مع الحفاظ على روابطك!`
-                          : `Switched look to ${tmpl.titleEn}!`
-                      );
-                    }}
-                    onCloneFullTemplate={(tmpl) => {
-                      setUpgradeTemplateNotice(null);
-                      setPreviousThemeSnapshot(tenant);
-                      setTenant((prev) => ({
-                        ...prev,
-                        templateId: tmpl.id,
-                        businessActivity: tmpl.id as any,
-                        displayName: tmpl.sampleName,
-                        tagline: tmpl.sampleTagline,
-                        bio: tmpl.sampleBio,
-                        avatarUrl: tmpl.sampleAvatar,
-                        coverUrl: tmpl.sampleCover,
-                        themeId: tmpl.themeId,
-                        layoutStyle: tmpl.layoutStyle,
-                        links: tmpl.sampleLinks,
-                        customTheme: tmpl.accentColor ? { accentColor: tmpl.accentColor } : undefined,
-                      }));
-                      showToast(
-                        isAr
-                          ? `تم استيراد بيانات قالب ${tmpl.titleAr} كاملة!`
-                          : `Imported full template!`
-                      );
-                    }}
-                    onLockedClick={(tmpl) => {
-                      const freeCount = platformTemplates.filter((t, i) =>
-                        isTemplateFreeForPlan(t.id, i, t.isFree)
-                      ).length;
-                      setUpgradeTemplateNotice(
-                        isAr
-                          ? `النمط "${tmpl.titleAr}" متاح لمشتركي الباقات المدفوعة (Starter / PRO / Enterprise). في الباقة المجانية يتاح ${freeCount} أنماط مجانية.`
-                          : `"${tmpl.titleEn}" requires a paid plan. Upgrade to unlock all ${platformTemplates.length} niche templates.`
-                      );
-                    }}
-                    onCustomDesignClick={() => {
-                      const el = document.getElementById('custom-theme-builder');
-                      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    }}
-                    onSave={() => showToast(isAr ? 'تم حفظ القالب والتغييرات بنجاح!' : 'Template saved!')}
-                  />
-                  </Suspense>
+                  <ErrorBoundary>
+                    <Suspense fallback={<div className="h-48 rounded-2xl bg-slate-100 animate-pulse" />}>
+                      <TemplatePickerGrid
+                        templates={platformTemplates}
+                        activeTemplateKey={tenant.templateId || tenant.businessActivity}
+                        isFreePlan={isFreePlan}
+                        isMasterBypass={isMasterBypass}
+                        categoryFilter={nicheCategoryFilter}
+                        onCategoryChange={setNicheCategoryFilter}
+                        lang={lang}
+                        onSelectStyleOnly={(tmpl) => {
+                          setUpgradeTemplateNotice(null);
+                          setPreviousThemeSnapshot(tenant);
+                          setTenant((prev) => ({
+                            ...prev,
+                            templateId: tmpl.id,
+                            businessActivity: tmpl.id as any,
+                            themeId: tmpl.themeId,
+                            layoutStyle: tmpl.layoutStyle,
+                            customTheme: tmpl.accentColor ? { accentColor: tmpl.accentColor } : undefined,
+                          }));
+                          showToast(
+                            isAr
+                              ? `تم تبديل الشكل إلى قالب "${tmpl.titleAr}" مع الحفاظ على روابطك!`
+                              : `Switched look to ${tmpl.titleEn}!`
+                          );
+                        }}
+                        onCloneFullTemplate={(tmpl) => {
+                          setUpgradeTemplateNotice(null);
+                          setPreviousThemeSnapshot(tenant);
+                          setTenant((prev) => ({
+                            ...prev,
+                            templateId: tmpl.id,
+                            businessActivity: tmpl.id as any,
+                            displayName: tmpl.sampleName,
+                            tagline: tmpl.sampleTagline,
+                            bio: tmpl.sampleBio,
+                            avatarUrl: tmpl.sampleAvatar,
+                            coverUrl: tmpl.sampleCover,
+                            themeId: tmpl.themeId,
+                            layoutStyle: tmpl.layoutStyle,
+                            links: tmpl.sampleLinks,
+                            customTheme: tmpl.accentColor ? { accentColor: tmpl.accentColor } : undefined,
+                          }));
+                          showToast(
+                            isAr
+                              ? `تم استيراد بيانات قالب ${tmpl.titleAr} كاملة!`
+                              : `Imported full template!`
+                          );
+                        }}
+                        onLockedClick={(tmpl) => {
+                          const freeCount = platformTemplates.filter((t, i) =>
+                            isTemplateFreeForPlan(t.id, i, t.isFree)
+                          ).length;
+                          setUpgradeTemplateNotice(
+                            isAr
+                              ? `النمط "${tmpl.titleAr}" متاح لمشتركي الباقات المدفوعة (Starter / PRO / Enterprise). في الباقة المجانية يتاح ${freeCount} أنماط مجانية.`
+                              : `"${tmpl.titleEn}" requires a paid plan. Upgrade to unlock all ${platformTemplates.length} niche templates.`
+                          );
+                        }}
+                        onCustomDesignClick={() => {
+                          const el = document.getElementById('custom-theme-builder');
+                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }}
+                        onSave={() => showToast(isAr ? 'تم حفظ القالب والتغييرات بنجاح!' : 'Template saved!')}
+                      />
+                    </Suspense>
+                  </ErrorBoundary>
 
                   {/* 2. هياكل العرض المتاحة (11 هيكل) */}
                   <div className="space-y-3 pt-4 border-t border-slate-100">
@@ -2699,38 +2770,42 @@ export const Dashboard: React.FC<DashboardProps> = ({
               TAB 3: الإحصائيات (Advanced Firestore Analytics)
               ========================================================================= */}
           {isDashboardTabEnabled('analytics') && activeTab === 'analytics' && (
-            <Suspense fallback={<div className="h-64 rounded-2xl bg-white border border-slate-200 animate-pulse" />}>
-              <AnalyticsPanel
-                tenant={tenant}
-                lang={lang}
-                inquiriesCount={inquiries.length}
-                platformTemplates={platformTemplates}
-                enableNicheWidgets={featureFlags.nicheWidgets}
-                onRefreshAnalytics={onRefreshAnalytics}
-                onToast={showToast}
-              />
-            </Suspense>
+            <ErrorBoundary>
+              <Suspense fallback={<div className="h-64 rounded-2xl bg-white border border-slate-200 animate-pulse" />}>
+                <AnalyticsPanel
+                  tenant={tenant}
+                  lang={lang}
+                  inquiriesCount={inquiries.length}
+                  platformTemplates={platformTemplates}
+                  enableNicheWidgets={featureFlags.nicheWidgets}
+                  onRefreshAnalytics={onRefreshAnalytics}
+                  onToast={showToast}
+                />
+              </Suspense>
+            </ErrorBoundary>
           )}
 
           {/* =========================================================================
               TAB 4: الاشتراك والتجديد والفاتورة الضريبية (2-Step Billing & Tax Invoice)
               ========================================================================= */}
           {activeTab === 'billing' && (
-            <Suspense fallback={<div className="h-64 rounded-2xl bg-white border border-slate-200 animate-pulse" />}>
-              <BillingPanel
-                tenantDoc={tenantDoc}
-                tenantPlanRaw={tenantPlanRaw}
-                tenantDisplayName={tenant.displayName}
-                platformSettings={platformSettings}
-                renewalRequests={renewalRequests}
-                lang={lang}
-                isDemoMode={isDemoMode}
-                isRefreshingStatus={isRefreshingStatus}
-                onCheckSubscriptionStatus={onCheckSubscriptionStatus}
-                onRefreshRequests={onRefreshRequests}
-                onToast={showToast}
-              />
-            </Suspense>
+            <ErrorBoundary>
+              <Suspense fallback={<div className="h-64 rounded-2xl bg-white border border-slate-200 animate-pulse" />}>
+                <BillingPanel
+                  tenantDoc={tenantDoc}
+                  tenantPlanRaw={tenantPlanRaw}
+                  tenantDisplayName={tenant.displayName}
+                  platformSettings={platformSettings}
+                  renewalRequests={renewalRequests}
+                  lang={lang}
+                  isDemoMode={isDemoMode}
+                  isRefreshingStatus={isRefreshingStatus}
+                  onCheckSubscriptionStatus={onCheckSubscriptionStatus}
+                  onRefreshRequests={onRefreshRequests}
+                  onToast={showToast}
+                />
+              </Suspense>
+            </ErrorBoundary>
           )}
 
           {/* =========================================================================
@@ -2948,7 +3023,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </button>
                 {domainAccordionWhat && (
                   <div className="p-4 text-xs text-slate-600 bg-white leading-relaxed border-t border-slate-200">
-                    النطاق المخصص (Custom Domain) يسمح لك باستخدام رابط موقعك الخاص (مثل yourname.com أو brand.sa) بدلاً من الرابط الفرعي الافتراضي linkinpro.me/@slug، مما يعزز ثقة عملائك ويمنح علامتك التجارية مظهراً فائق الاحترافية.
+                    النطاق المخصص (Custom Domain) يسمح لك باستخدام رابط موقعك الخاص (مثل yourname.com أو brand.sa) بدلاً من الرابط الفرعي الافتراضي linko.alaareklam.com/@slug، مما يعزز ثقة عملائك ويمنح علامتك التجارية مظهراً فائق الاحترافية.
                   </div>
                 )}
               </div>
@@ -2960,7 +3035,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   <span>مهم: يجب أن تمتلك النطاق أولاً</span>
                 </div>
                 <p className="text-[11px] text-amber-800">
-                  Linko pro لا يبيع النطاقات. النطاق اسم تستأجره سنوياً من شركة متخصصة تُسمى «مزود النطاق»، وسعره غالباً بين 40 و 60 ريالاً في السنة. إن لم تكن تملك نطاقاً فلن تستطيع ربطه بصفحتك، اشترِ نطاقاً أولاً من أحد المزودين بالأسفل، ثم ارجع إلى هذه الصفحة لإكمال الربط.
+                  Linko Pro لا يبيع النطاقات. النطاق اسم تستأجره سنوياً من شركة متخصصة تُسمى «مزود النطاق»، وسعره غالباً بين <bdi dir="ltr">{formatAlaaPrice(10, 'USD')}</bdi> و <bdi dir="ltr">{formatAlaaPrice(15, 'USD')}</bdi> في السنة. إن لم تكن تملك نطاقاً فلن تستطيع ربطه بصفحتك، اشترِ نطاقاً أولاً من أحد المزودين بالأسفل، ثم ارجع إلى هذه الصفحة لإكمال الربط.
                 </p>
               </div>
 
@@ -3070,7 +3145,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           <div className="flex justify-between border-t border-slate-100 pt-1.5">
                             <span>النوع: <strong>CNAME</strong></span>
                             <span>الاسم: <strong>www</strong></span>
-                            <span dir="ltr">cname.linkinpro.me</span>
+                            <span dir="ltr">linko.alaareklam.com</span>
                           </div>
                         </div>
                       </div>
@@ -3151,6 +3226,41 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               {domainReqFeedback.text}
                             </p>
                           )}
+                          {domainRequests.length > 0 && (
+                            <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                              {domainRequests.slice(0, 5).map((dr) => (
+                                <div
+                                  key={dr.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-slate-50 px-3 py-2 rounded-lg border border-slate-200"
+                                >
+                                  <span className="font-mono font-bold text-slate-800" dir="ltr">
+                                    {dr.domain}
+                                  </span>
+                                  <span
+                                    className={`font-bold ${
+                                      dr.requestStatus === 'approved'
+                                        ? 'text-emerald-700'
+                                        : dr.requestStatus === 'rejected'
+                                          ? 'text-rose-600'
+                                          : 'text-amber-700'
+                                    }`}
+                                  >
+                                    {dr.requestStatus === 'approved'
+                                      ? isAr
+                                        ? 'مفعّل'
+                                        : 'Approved'
+                                      : dr.requestStatus === 'rejected'
+                                        ? isAr
+                                          ? 'مرفوض'
+                                          : 'Rejected'
+                                        : isAr
+                                          ? 'قيد المراجعة'
+                                          : 'Pending'}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </form>
                       )}
 
@@ -3168,7 +3278,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </h3>
 
                 {[
-                  { q: 'هل يتوقف رابطي القديم على linkinpro.me؟', a: 'لا، سيظل رابطك القديم يعمل ويوجه الزوار تلقائياً إلى نطاقك المخصص الجديد دون أن يفقد أي زائر.' },
+                  { q: 'هل يتوقف رابطي القديم على linko.alaareklam.com؟', a: 'لا، سيظل رابطك القديم يعمل ويوجه الزوار تلقائياً إلى نطاقك المخصص الجديد دون أن يفقد أي زائر.' },
                   { q: 'لدي موقع يعمل حالياً على نفس النطاق، ماذا يحدث؟', a: 'إذا قمت بتوجيه النطاق الرئيسي لصفحتك، فسيتم فتح صفحة الروابط الذكية. يُفضل استخدام نطاق فرعي مثل links.yourbrand.com إذا كان لديك موقع رئيسي.' },
                   { q: 'هل يتأثر بريدي الإلكتروني المرتبط بالنطاق؟', a: 'لا، سجلات البريد الإلكتروني (MX Records) منفصلة تماماً ولن تتأثر بإضافة سجلات A أو CNAME الخاصة بالروابط.' },
                   { q: 'لا أعرف أين أضيف هذه السجلات في لوحة التحكم.', a: 'فريق الدعم الفني لدينا جاهز لمساعدتك خطوة بخطوة في ربط النطاق عبر نظام تذاكر الدعم داخل المنصة.' }
@@ -3198,19 +3308,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
               ========================================================================= */}
           {activeTab === 'account_settings' && (
             <div className="space-y-4">
-              <Suspense fallback={<div className="h-64 rounded-2xl bg-white border border-slate-200 animate-pulse" />}>
-                <AccountSettingsPanel
-                  tenant={tenant}
-                  setTenant={setTenant}
-                  lang={lang}
-                  isFreePlan={isFreePlan}
-                  isProOrHigher={isMasterBypass || tenantPlanRaw === 'pro' || tenantPlanRaw === 'enterprise' || tenant.plan === 'pro' || tenant.plan === 'business'}
-                  canHideBranding={canHideBranding}
-                  onGoToBilling={() => navigateToTab('billing')}
-                  onLogout={onLogout}
-                  onToast={showToast}
-                />
-              </Suspense>
+              <ErrorBoundary>
+                <Suspense fallback={<div className="h-64 rounded-2xl bg-white border border-slate-200 animate-pulse" />}>
+                  <AccountSettingsPanel
+                    tenant={tenant}
+                    setTenant={setTenant}
+                    lang={lang}
+                    isFreePlan={isFreePlan}
+                    isProOrHigher={isMasterBypass || tenantPlanRaw === 'pro' || tenantPlanRaw === 'enterprise' || tenant.plan === 'pro' || tenant.plan === 'business'}
+                    canHideBranding={canHideBranding}
+                    onGoToBilling={() => navigateToTab('billing')}
+                    onLogout={onLogout}
+                    onToast={showToast}
+                  />
+                </Suspense>
+              </ErrorBoundary>
 
               {/* Optional Navigation Preference Card (localStorage only, zero DB impact) */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -3258,167 +3370,296 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
               </div>
 
-              <Suspense fallback={null}>
-                <PasskeySettingsCard lang={lang} onToast={showToast} />
-              </Suspense>
+              <ErrorBoundary>
+                <Suspense fallback={null}>
+                  <PasskeySettingsCard lang={lang} onToast={showToast} />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           )}
 
           {/* =========================================================================
-              TAB 8: التسجيل كشريك تسويقي (Affiliate Program - as shown in image 2)
+              TAB 8: التسجيل كشريك تسويقي (Affiliate Program)
               ========================================================================= */}
-          {activeTab === 'affiliate' && (
-            <div className="space-y-6 text-start">
-              
-              {/* Header Card (برنامج الشراكة التسويقية 🐰) */}
-              <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-2xs space-y-6">
-                
-                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xl">🐰</span>
-                    <h2 className="text-lg font-bold text-slate-900 rtl:leading-[1.4]">برنامج الشراكة التسويقية</h2>
+          {activeTab === 'affiliate' && (() => {
+            const proPlanAnnualMonthly =
+              platformSettings?.plans?.find((p) => p.id === 'pro')?.priceAnnual ?? 29;
+            const proAnnualUsd = Math.round(proPlanAnnualMonthly * 12 * 100) / 100;
+            const commissionUsd = Math.round(proAnnualUsd * 0.4 * 100) / 100;
+            const minWithdrawUsd = 25;
+            const formattedAnnual = formatAlaaPrice(proAnnualUsd, 'USD');
+            const formattedCommission = formatAlaaPrice(commissionUsd, 'USD');
+            const formattedMinWithdraw = formatAlaaPrice(minWithdrawUsd, 'USD');
+            const formattedZeroBalance = formatAlaaPrice(0, 'USD');
+
+            return (
+              <div className="space-y-6 text-start">
+                {/* Header Card */}
+                <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-2xs space-y-6">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xl" aria-hidden="true">🤝</span>
+                      <h2 className="text-lg font-bold text-slate-900 rtl:leading-[1.4]">
+                        {pickLang(lang, 'برنامج الشراكة التسويقية', 'Affiliate Partner Program', 'Satış Ortaklığı Programı')}
+                      </h2>
+                    </div>
+                  </div>
+
+                  {/* Hero Commission Banner */}
+                  <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                    <div className="flex items-center gap-2 font-bold text-base text-slate-900">
+                      <span aria-hidden="true">🎁</span>
+                      <span>
+                        {pickLang(
+                          lang,
+                          'احصل على عمولة 40% على كل اشتراك!',
+                          'Earn 40% recurring commission on every subscription!',
+                          'Her abonelikte %40 düzenli komisyon kazanın!'
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+                      {lang === 'ar' ? (
+                        <>
+                          <strong>مثال:</strong> عند اشتراك مستخدم سنوياً بقيمة{' '}
+                          <strong className="tabular-nums"><bdi dir="ltr">{formattedAnnual}</bdi></strong>{' '}
+                          في الباقة الاحترافية، تحصل على عمولة مباشرة بقيمة{' '}
+                          <strong className="tabular-nums"><bdi dir="ltr">{formattedCommission}</bdi></strong>،
+                          وتتكرر العمولة تلقائياً مع كل تجديد سنوي للاشتراك.
+                        </>
+                      ) : lang === 'tr' ? (
+                        <>
+                          <strong>Örnek:</strong> Bir kullanıcı PRO plana yıllık{' '}
+                          <strong className="tabular-nums"><bdi dir="ltr">{formattedAnnual}</bdi></strong>{' '}
+                          ile abone olduğunda doğrudan{' '}
+                          <strong className="tabular-nums"><bdi dir="ltr">{formattedCommission}</bdi></strong>{' '}
+                          komisyon kazanırsınız ve her yenilemede otomatik olarak tekrarlanır.
+                        </>
+                      ) : (
+                        <>
+                          <strong>Example:</strong> When a user subscribes annually to the PRO plan for{' '}
+                          <strong className="tabular-nums"><bdi dir="ltr">{formattedAnnual}</bdi></strong>,
+                          you earn a direct{' '}
+                          <strong className="tabular-nums"><bdi dir="ltr">{formattedCommission}</bdi></strong>{' '}
+                          commission that repeats automatically on every annual renewal.
+                        </>
+                      )}
+                    </div>
+
+                    <div className="border-t border-slate-200 pt-3 space-y-1.5 text-xs text-slate-700 font-medium">
+                      <div className="flex items-center gap-2">
+                        <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          {pickLang(
+                            lang,
+                            'عمولة متكررة من كل اشتراك أو تجديد مدى الحياة',
+                            'Lifetime recurring commission on every subscription and renewal',
+                            'Her abonelik ve yenilemede ömür boyu düzenli komisyon'
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          {lang === 'ar' ? (
+                            <>الحد الأدنى للسحب <bdi dir="ltr">{formattedMinWithdraw}</bdi> فقط</>
+                          ) : lang === 'tr' ? (
+                            <>Minimum çekim tutarı sadece <bdi dir="ltr">{formattedMinWithdraw}</bdi></>
+                          ) : (
+                            <>Minimum payout threshold is just <bdi dir="ltr">{formattedMinWithdraw}</bdi></>
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          {pickLang(
+                            lang,
+                            'لوحة تحكم شاملة لتتبع أرباحك وعمولاتك',
+                            'Full dashboard to track your earnings and commissions',
+                            'Kazançlarınızı ve komisyonlarınızı takip etmek için kapsamlı panel'
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          {pickLang(
+                            lang,
+                            'سهولة في السحب عبر تحويل بنكي أو PayPal',
+                            'Easy withdrawals via bank transfer or PayPal',
+                            'Banka havalesi veya PayPal ile kolay çekim'
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stat Badges */}
+                  <div className="grid grid-cols-3 gap-3 text-center">
+                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                      <span className="text-xl font-bold text-slate-900 block tabular-nums">
+                        <bdi dir="ltr">40%</bdi>
+                      </span>
+                      <span className="text-[11px] text-slate-600 font-bold">
+                        {pickLang(lang, 'عمولة على كل اشتراك', 'Commission per sale', 'Satış başı komisyon')}
+                      </span>
+                    </div>
+
+                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                      <span className="text-xl font-bold text-slate-900 block">
+                        {pickLang(lang, 'مدى الحياة', 'Lifetime', 'Ömür Boyu')}
+                      </span>
+                      <span className="text-[11px] text-slate-600 font-bold">
+                        {pickLang(lang, 'عمولة متكررة', 'Recurring', 'Düzenli komisyon')}
+                      </span>
+                    </div>
+
+                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                      <span className="text-xl font-bold text-slate-900 block tabular-nums">
+                        <bdi dir="ltr">{formattedMinWithdraw}</bdi>
+                      </span>
+                      <span className="text-[11px] text-slate-600 font-bold">
+                        {pickLang(lang, 'حد أدنى للسحب', 'Minimum payout', 'Minimum çekim')}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                {/* Hero Commission Banner */}
-                <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
-                  <div className="flex items-center gap-2 font-bold text-base text-slate-900">
-                    <span>🎁</span>
-                    <span>احصل على عمولة 40% على كل اشتراك!</span>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
-                    <strong>مثال:</strong> عند اشتراك مستخدم سنوياً بقيمة <strong className="tabular-nums">479 ر.س</strong> في الباقة الاحترافية، تحصل على عمولة مباشرة بقيمة <strong className="tabular-nums">191.6 ر.س</strong>، وتتكرر العمولة تلقائياً مع كل تجديد سنوي للاشتراك.
-                  </div>
-
-                  <div className="border-t border-slate-200 pt-3 space-y-1.5 text-xs text-slate-700 font-medium">
-                    <div className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-emerald-600" />
-                      <span>عمولة متكررة من كل اشتراك أو تجديد مدى الحياة</span>
+                {/* Registration / Active Dashboard Box */}
+                {!isAffiliateRegistered ? (
+                  <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
+                    <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                      <span className="text-lg" aria-hidden="true">🚀</span>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        {pickLang(lang, 'التسجيل كشريك تسويقي', 'Register as an Affiliate Partner', 'Satış Ortağı Olarak Kayıt Ol')}
+                      </h3>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-emerald-600" />
-                      <span>الحد الأدنى للسحب 100 ريال سعودي فقط</span>
+
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+                      <Info className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span>
+                        {pickLang(
+                          lang,
+                          'ابدأ الآن! وافق على الشروط للبدء في التسجيل كشريك تسويقي. يمكنك إضافة معلومات التحويل لحسابك لاحقاً.',
+                          'Get started! Accept the terms to enroll as an affiliate partner. You can add payout details later.',
+                          'Hemen başlayın! Satış ortağı olarak kayıt olmak için şartları kabul edin. Ödeme bilgilerinizi daha sonra ekleyebilirsiniz.'
+                        )}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-emerald-600" />
-                      <span>لوحة تحكم شاملة لتتبع أرباحك وعمولاتك</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-emerald-600" />
-                      <span>سهولة في السحب عبر تحويل بنكي أو PayPal</span>
-                    </div>
-                  </div>
-                </div>
 
-                {/* Stat Badges (40% / مدى الحياة / 100 ر.س) */}
-                <div className="grid grid-cols-3 gap-3 text-center">
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-                    <span className="text-xl font-bold text-slate-900 block tabular-nums">40%</span>
-                    <span className="text-[11px] text-slate-600 font-bold">عمولة على كل اشتراك</span>
-                  </div>
-
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-                    <span className="text-xl font-bold text-slate-900 block">مدى الحياة</span>
-                    <span className="text-[11px] text-slate-600 font-bold">عمولة متكررة</span>
-                  </div>
-
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-                    <span className="text-xl font-bold text-slate-900 block tabular-nums">100 ر.س</span>
-                    <span className="text-[11px] text-slate-600 font-bold">حد أدنى للسحب</span>
-                  </div>
-                </div>
-
-              </div>
-
-              {/* Registration / Active Dashboard Box */}
-              {!isAffiliateRegistered ? (
-                <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
-                  <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                    <span className="text-lg">🦅</span>
-                    <h3 className="text-sm font-bold text-slate-900">التسجيل كشريك تسويقي</h3>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
-                    <Info className="w-4 h-4 text-slate-500 shrink-0" />
-                    <span>ابدأ الآن! وافق على الشروط للبدء في التسجيل كشريك تسويقي. يمكنك إضافة معلومات التحويل لحسابك لاحقاً!</span>
-                  </div>
-
-                  <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-800">
-                    <input
-                      type="checkbox"
-                      checked={affiliateAgreed}
-                      onChange={(e) => setAffiliateAgreed(e.target.checked)}
-                      className="w-4 h-4 text-pink-600 rounded"
-                    />
-                    <span>أوافق على <span className="underline text-pink-600">الشروط والأحكام</span> *</span>
-                  </label>
-
-                  <button
-                    disabled={!affiliateAgreed}
-                    onClick={() => {
-                      setIsAffiliateRegistered(true);
-                      showToast();
-                    }}
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-pink-600 to-orange-500 hover:opacity-95 disabled:opacity-40 text-white font-bold text-xs transition cursor-pointer shadow-xs"
-                  >
-                    ابدأ الآن واحصل على رابط الإحالة
-                  </button>
-                </div>
-              ) : (
-                /* Unlocked Affiliate Dashboard */
-                <div className="bg-white p-6 rounded-3xl border border-emerald-200 shadow-2xs space-y-5">
-                  <div className="flex items-center justify-between border-b border-emerald-100 pb-3">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle className="w-5 h-5 text-emerald-600" />
-                      <h3 className="text-sm font-bold text-emerald-950">حسابك كشريك تسويقي مفعل بنجاح!</h3>
-                    </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
-                      شريك نشط
-                    </span>
-                  </div>
-
-                  {/* Referral Link Box */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-700 block">رابط الإحالة الخاص بك:</label>
-                    <div className="flex gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-800">
                       <input
-                        type="text"
-                        readOnly
-                        dir="ltr"
-                        value={getAffiliateRefUrl(tenant.slug)}
-                        className="flex-1 py-2.5 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 text-start"
+                        type="checkbox"
+                        checked={affiliateAgreed}
+                        onChange={(e) => setAffiliateAgreed(e.target.checked)}
+                        className="w-4 h-4 text-pink-600 rounded"
                       />
-                      <button
-                        onClick={handleCopyAffiliateLink}
-                        className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {copiedRefLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                        <span>{copiedRefLink ? 'تم النسخ' : 'نسخ'}</span>
-                      </button>
+                      <span>
+                        {lang === 'ar' ? (
+                          <>أوافق على <span className="underline text-pink-600">الشروط والأحكام</span> *</>
+                        ) : lang === 'tr' ? (
+                          <><span className="underline text-pink-600">Şartlar ve Koşulları</span> kabul ediyorum *</>
+                        ) : (
+                          <>I agree to the <span className="underline text-pink-600">Terms & Conditions</span> *</>
+                        )}
+                      </span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={!affiliateAgreed}
+                      onClick={() => {
+                        setIsAffiliateRegistered(true);
+                        showToast();
+                      }}
+                      className="w-full py-3 rounded-xl bg-gradient-to-r from-pink-600 to-orange-500 hover:opacity-95 disabled:opacity-40 text-white font-bold text-xs transition cursor-pointer shadow-xs"
+                    >
+                      {pickLang(
+                        lang,
+                        'ابدأ الآن واحصل على رابط الإحالة',
+                        'Start now & get your referral link',
+                        'Hemen başlayın ve referans bağlantınızı alın'
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  /* Unlocked Affiliate Dashboard */
+                  <div className="bg-white p-6 rounded-3xl border border-emerald-200 shadow-2xs space-y-5">
+                    <div className="flex items-center justify-between border-b border-emerald-100 pb-3">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+                        <h3 className="text-sm font-bold text-emerald-950">
+                          {pickLang(
+                            lang,
+                            'حسابك كشريك تسويقي مفعل بنجاح!',
+                            'Your affiliate partner account is active!',
+                            'Satış ortaklığı hesabınız başarıyla etkinleştirildi!'
+                          )}
+                        </h3>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                        {pickLang(lang, 'شريك نشط', 'Active Partner', 'Aktif Ortak')}
+                      </span>
+                    </div>
+
+                    {/* Referral Link Box */}
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-700 block">
+                        {pickLang(lang, 'رابط الإحالة الخاص بك:', 'Your referral link:', 'Referans bağlantınız:')}
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          dir="ltr"
+                          value={getAffiliateRefUrl(tenant.slug)}
+                          className="flex-1 py-2.5 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 text-start"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleCopyAffiliateLink}
+                          className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {copiedRefLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                          <span>
+                            {copiedRefLink
+                              ? pickLang(lang, 'تم النسخ', 'Copied', 'Kopyalandı')
+                              : pickLang(lang, 'نسخ', 'Copy', 'Kopyala')}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Affiliate Metrics */}
+                    <div className="grid grid-cols-3 gap-3 text-center pt-2">
+                      <div className="p-3 bg-white rounded-xl border border-slate-200">
+                        <span className="text-lg font-bold text-slate-900 block tabular-nums">0</span>
+                        <span className="text-[10px] text-slate-600">
+                          {pickLang(lang, 'النقرات على رابطك', 'Link clicks', 'Bağlantı tıklamaları')}
+                        </span>
+                      </div>
+                      <div className="p-3 bg-white rounded-xl border border-slate-200">
+                        <span className="text-lg font-bold text-slate-900 block tabular-nums">0</span>
+                        <span className="text-[10px] text-slate-600">
+                          {pickLang(lang, 'المشتركين الجدد', 'New subscribers', 'Yeni aboneler')}
+                        </span>
+                      </div>
+                      <div className="p-3 bg-white rounded-xl border border-slate-200">
+                        <span className="text-lg font-bold text-emerald-700 block tabular-nums">
+                          <bdi dir="ltr">{formattedZeroBalance}</bdi>
+                        </span>
+                        <span className="text-[10px] text-slate-600">
+                          {pickLang(lang, 'الرصيد المتاح للسحب', 'Available balance', 'Çekilebilir bakiye')}
+                        </span>
+                      </div>
                     </div>
                   </div>
-
-                  {/* Affiliate Metrics */}
-                  <div className="grid grid-cols-3 gap-3 text-center pt-2">
-                    <div className="p-3 bg-white rounded-xl border border-slate-200">
-                      <span className="text-lg font-bold text-slate-900 block tabular-nums">0</span>
-                      <span className="text-[10px] text-slate-600">النقرات على رابطك</span>
-                    </div>
-                    <div className="p-3 bg-white rounded-xl border border-slate-200">
-                      <span className="text-lg font-bold text-slate-900 block tabular-nums">0</span>
-                      <span className="text-[10px] text-slate-600">المشتركين الجدد</span>
-                    </div>
-                    <div className="p-3 bg-white rounded-xl border border-slate-200">
-                      <span className="text-lg font-bold text-emerald-700 block tabular-nums">0.00 ر.س</span>
-                      <span className="text-[10px] text-slate-600">الرصيد المتاح للسحب</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-            </div>
-          )}
+                )}
+              </div>
+            );
+          })()}
 
         </div>
 

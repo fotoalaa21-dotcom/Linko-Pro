@@ -87,7 +87,9 @@ import {
   deletePlatformTemplateAsMaster,
   deleteTenantAsMaster,
   detachMasterOwnedClientsAsMaster,
+  DomainRequestDoc,
   FeatureFlagKey,
+  fetchAllDomainRequestsAsMaster,
   fetchAllInvoicesAsMaster,
   fetchAllNfcCardsAsMaster,
   fetchAllPlatformTemplatesForMaster,
@@ -107,6 +109,7 @@ import {
   NfcCardDoc,
   PlatformSettingsDoc,
   PlatformStatsSummary,
+  processDomainRequestAsMaster,
   processRenewalRequestAsMaster,
   RenewalRequestDoc,
   reorderPlatformTemplatesAsMaster,
@@ -296,6 +299,8 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
       ? 'لديك تعديلات غير محفوظة في إعدادات المنصة. هل أنت متأكد من المغادرة؟'
       : 'You have unsaved changes in platform settings. Are you sure you want to leave?'
   );
+  const [domainRequests, setDomainRequests] = useState<DomainRequestDoc[]>([]);
+  const [domainReplyMap, setDomainReplyMap] = useState<Record<string, string>>({});
   const [domainInputMap, setDomainInputMap] = useState<Record<string, string>>({});
   const [domainStatusMap, setDomainStatusMap] = useState<Record<string, CustomDomainStatus>>({});
 
@@ -488,9 +493,19 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
     if (!isMasterAdmin) return;
     setLoading(true);
     try {
-      let [allTenants, allRenewals, allLogs, settings, tplResult, allNfcCards, allInvoices] = await Promise.all([
+      let [
+        allTenants,
+        allRenewals,
+        allDomainRequests,
+        allLogs,
+        settings,
+        tplResult,
+        allNfcCards,
+        allInvoices,
+      ] = await Promise.all([
         fetchAllTenants(),
         fetchAllRenewalRequests(),
+        fetchAllDomainRequestsAsMaster().catch(() => [] as DomainRequestDoc[]),
         fetchAuditLogs(),
         fetchPlatformSettings(),
         fetchAllPlatformTemplatesForMaster(),
@@ -538,6 +553,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
       setNfcCards(allNfcCards);
       setInvoices(allInvoices);
       setRenewals(allRenewals);
+      setDomainRequests(allDomainRequests);
       setAuditLogs(allLogs);
       setPlatformTemplates(tplResult.templates);
       setPersistedTemplateIds(tplResult.persistedIds);
@@ -813,9 +829,9 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
   const assignedDomainsCount = tenants.filter(
     (t) => Boolean(t.customDomain) && t.customDomainStatus !== 'none'
   ).length;
-  const pendingDomainsCount = tenants.filter(
-    (t) => Boolean(t.customDomain) && t.customDomainStatus === 'pending'
-  ).length;
+  const pendingDomainsCount =
+    tenants.filter((t) => Boolean(t.customDomain) && t.customDomainStatus === 'pending').length +
+    domainRequests.filter((dr) => dr.requestStatus === 'pending').length;
   const pendingInvoicesCount = invoices.filter((inv) => inv.status === 'pending').length;
   const expiringSoonTenantsCount = tenants.filter((t) => {
     const days = getDaysRemaining(t);
@@ -1123,7 +1139,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
         await createTenantAsMaster(user, {
           displayName: formName.trim(),
           slug: cleanSlug,
-          ownerEmail: trimmedEmail || `${cleanSlug}@clients.linkinpro.me`,
+          ownerEmail: trimmedEmail || `${cleanSlug}@clients.linko.alaareklam.com`,
           plan: formPlan,
           status: formStatus,
           durationDays,
@@ -1335,6 +1351,52 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
             : `Rejected request for @${reqDoc.slug}.`
       );
       await loadAllData();
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleProcessDomainRequest = async (
+    reqDoc: DomainRequestDoc,
+    decision: 'approved' | 'rejected'
+  ) => {
+    if (!user || !isMasterAdmin) return;
+    setIsMutating(true);
+    try {
+      const targetTenant = tenants.find((t) => t.id === reqDoc.tenantId);
+      const reply =
+        domainReplyMap[reqDoc.id] ||
+        (decision === 'approved'
+          ? isAr
+            ? 'تم التحقق من النطاق وربطه وتفعيله بحسابك بنجاح.'
+            : 'Verified and activated your custom domain.'
+          : isAr
+            ? 'تعذر التحقق من سجلات DNS للنطاق؛ يرجى مراجعتها وإعادة الطلب.'
+            : 'Could not verify DNS records; please review and retry.');
+      await processDomainRequestAsMaster(user, reqDoc, targetTenant, decision, reply);
+      flash(
+        'success',
+        decision === 'approved'
+          ? isAr
+            ? `تم ربط وتفعيل النطاق (${reqDoc.domain}) للمشترك @${reqDoc.slug}.`
+            : `Approved & activated (${reqDoc.domain}) for @${reqDoc.slug}.`
+          : isAr
+            ? `تم رفض طلب النطاق (${reqDoc.domain}) لـ @${reqDoc.slug}.`
+            : `Rejected domain request for @${reqDoc.slug}.`
+      );
+      await loadAllData();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      flash(
+        'error',
+        msg === 'DOMAIN_TAKEN'
+          ? isAr
+            ? 'هذا الدومين مربوط مسبقاً بمشترك آخر.'
+            : 'Domain is already bound to another tenant.'
+          : isAr
+            ? 'تعذر معالجة طلب النطاق.'
+            : 'Failed to process domain request.'
+      );
     } finally {
       setIsMutating(false);
     }
@@ -1753,8 +1815,8 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
       sampleName: 'علامتك التجارية هنا',
       sampleTagline: 'نبذة تعريفية سريعة • محتوى مميز',
       sampleBio: 'أضف هنا نبذة جذابة تعرّف الزائر بخدماتك وروابطك المباشرة.',
-      sampleAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&h=300&fit=crop',
-      sampleCover: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=900&h=400&fit=crop',
+      sampleAvatar: '/assets/templates/specialty-coffee.webp',
+      sampleCover: '/assets/templates/law-office.webp',
       themeId: 'instagram-vibe',
       layoutStyle: 'classic_list',
       quickActions: [
@@ -1765,7 +1827,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
           id: 'lnk_1',
           platformKey: 'custom',
           title: 'الموقع الإلكتروني الرسمي',
-          url: 'https://linkinpro.me',
+          url: 'https://linko.alaareklam.com',
           iconName: 'Globe',
           color: '#db2777',
           clicks: 0,
@@ -1941,7 +2003,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
 
   const previewTenantFromTplForm: TenantProfile = {
     id: 'preview_tpl',
-    ownerEmail: user?.email || 'master@linkinpro.me',
+    ownerEmail: user?.email || 'master@linko.alaareklam.com',
     slug: tplForm.id || 'preview',
     displayName: tplForm.sampleName || tplForm.titleAr || 'Preview',
     tagline: tplForm.sampleTagline || '',
@@ -2109,7 +2171,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
   const geminiPreviewTenant: TenantProfile | null = parsedGemini
     ? {
         id: 'gemini_preview_tenant',
-        ownerEmail: user?.email || 'master@linkinpro.me',
+        ownerEmail: user?.email || 'master@linko.alaareklam.com',
         slug: 'gemini-preview',
         displayName: parsedGemini.sampleName || parsedGemini.titleAr,
         tagline: parsedGemini.sampleTagline,
@@ -2523,7 +2585,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
             <div className="min-w-0 text-start leading-tight">
               <div className="flex items-center gap-1.5">
                 <span className="font-black text-xs text-slate-900 dark:text-white truncate">
-                  {platformSettings.siteName || 'Linko pro'}
+                  {platformSettings.siteName || 'Linko Pro'}
                 </span>
                 {/* Official Scalloped Blue Verified Badge */}
                 <svg
@@ -2719,12 +2781,19 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
 
       {/* MOBILE SLIDE-OVER DRAWER SIDEBAR */}
       {mobileSidebarOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 lg:hidden flex">
           <div
             className="fixed inset-0 bg-black/45 backdrop-blur-[1px]"
             onClick={() => setMobileSidebarOpen(false)}
           />
           <aside className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-e border-slate-200 dark:border-slate-800 flex flex-col h-full">
+            <button
+              type="button"
+              data-modal-close="true"
+              aria-label={pickLang(lang, 'إغلاق', 'Close', 'Kapat')}
+              onClick={() => setMobileSidebarOpen(false)}
+              className="sr-only"
+            />
             {renderSidebarContent(true)}
           </aside>
         </div>
@@ -3009,11 +3078,12 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
             {setLang && (
               <button
                 type="button"
-                onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}
-                title={isAr ? 'تغيير لغة العرض' : 'Switch Language'}
-                className="h-9 w-9 rounded-xl bg-[#CCFBF1] dark:bg-teal-950/40 hover:bg-[#99F6E4] dark:hover:bg-teal-900/40 border border-[#99F6E4] dark:border-teal-800/50 text-[#0D9488] dark:text-teal-300 flex items-center justify-center cursor-pointer transition shadow-xs text-xs font-black"
+                onClick={() => setLang(lang === 'ar' ? 'en' : lang === 'en' ? 'tr' : 'ar')}
+                title={pickLang(lang, 'تغيير لغة العرض', 'Switch Language', 'Dili Değiştir')}
+                aria-label={pickLang(lang, 'تغيير لغة العرض', 'Switch Language', 'Dili Değiştir')}
+                className="h-9 px-2.5 rounded-xl bg-[#CCFBF1] dark:bg-teal-950/40 hover:bg-[#99F6E4] dark:hover:bg-teal-900/40 border border-[#99F6E4] dark:border-teal-800/50 text-[#0D9488] dark:text-teal-300 flex items-center justify-center cursor-pointer transition shadow-xs text-[11px] font-black uppercase"
               >
-                文A
+                {lang}
               </button>
             )}
 
@@ -3048,23 +3118,26 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                {activeTab === 'tenants' && (isAr ? 'إدارة المشتركين وتفعيل الحسابات' : 'Subscribers & Account Activation')}
-                {activeTab === 'nfc_cards' && (isAr ? 'توليد وإدارة كروت NFC المطبوعة' : 'NFC Batch Cards & Tap-to-Activate')}
-                {activeTab === 'domains' && (isAr ? 'ربط وإدارة النطاقات المخصصة' : 'Custom Domain Bindings')}
-                {activeTab === 'renewals' && (isAr ? 'طلبات التفعيل والتجديد الواردة' : 'Activation & Renewal Requests')}
-                {activeTab === 'finance' && (isAr ? 'المالية والفواتير والمدفوعات' : 'Finance, Invoices & Payments')}
-                {activeTab === 'plans_modules' && (isAr ? 'الباقات والأسعار ومصفوفة الوحدات' : 'Plans Pricing & Module Feature Flags')}
-                {activeTab === 'templates' && (isAr ? 'إدارة قوالب الأنماط والنشاطات' : 'Niche Templates Manager')}
-                {activeTab === 'gemini_import' && (isAr ? 'مستورد تصاميم Gemini وتطبيق الإعدادات' : 'Gemini Design Code Importer')}
-                {activeTab === 'reports' && (isAr ? 'التحليلات والتقارير الشاملة' : 'Platform Analytics & Reports')}
-                {activeTab === 'backup' && (isAr ? 'النسخ الاحتياطي وتصدير واستعادة البيانات' : 'Backup, Export & Safe Restore')}
-                {activeTab === 'settings' && (isAr ? 'الإعدادات العامة للمنصة' : 'General Platform Settings')}
-                {activeTab === 'audit_logs' && (isAr ? 'سجل الأمان والعمليات' : 'Security & Audit Logs')}
+                {activeTab === 'tenants' && pickLang(lang, 'إدارة المشتركين وتفعيل الحسابات', 'Subscribers & Account Activation', 'Aboneler ve Hesap Aktivasyonu')}
+                {activeTab === 'nfc_cards' && pickLang(lang, 'توليد وإدارة كروت NFC المطبوعة', 'NFC Batch Cards & Tap-to-Activate', 'Basılı NFC Kartları ve Aktivasyon')}
+                {activeTab === 'domains' && pickLang(lang, 'ربط وإدارة النطاقات المخصصة', 'Custom Domain Bindings', 'Özel Alan Adı Yönetimi')}
+                {activeTab === 'renewals' && pickLang(lang, 'طلبات التفعيل والتجديد الواردة', 'Activation & Renewal Requests', 'Aktivasyon ve Yenileme Talepleri')}
+                {activeTab === 'finance' && pickLang(lang, 'المالية والفواتير والمدفوعات', 'Finance, Invoices & Payments', 'Finans, Faturalar ve Ödemeler')}
+                {activeTab === 'plans_modules' && pickLang(lang, 'الباقات والأسعار ومصفوفة الوحدات', 'Plans Pricing & Module Feature Flags', 'Paketler, Fiyatlar ve Modüller')}
+                {activeTab === 'templates' && pickLang(lang, 'إدارة قوالب الأنماط والنشاطات', 'Niche Templates Manager', 'Sektör Şablonları Yönetimi')}
+                {activeTab === 'gemini_import' && pickLang(lang, 'مستورد تصاميم Gemini وتطبيق الإعدادات', 'Gemini Design Code Importer', 'Gemini Tasarım İçe Aktarıcı')}
+                {activeTab === 'reports' && pickLang(lang, 'التحليلات والتقارير الشاملة', 'Platform Analytics & Reports', 'Platform Analiz ve Raporları')}
+                {activeTab === 'backup' && pickLang(lang, 'النسخ الاحتياطي وتصدير واستعادة البيانات', 'Backup, Export & Safe Restore', 'Yedekleme ve Geri Yükleme')}
+                {activeTab === 'settings' && pickLang(lang, 'الإعدادات العامة للمنصة', 'General Platform Settings', 'Genel Platform Ayarları')}
+                {activeTab === 'audit_logs' && pickLang(lang, 'سجل الأمان والعمليات', 'Security & Audit Logs', 'Güvenlik ve İşlem Kayıtları')}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {isAr
-                  ? 'إدارة المشتركين والفواتير والوحدات والتقارير مباشرة من قاعدة البيانات المعزولة.'
-                  : 'Manage subscribers, invoices, module flags, analytics, and backups directly in Firestore.'}
+                {pickLang(
+                  lang,
+                  'إدارة المشتركين والفواتير والوحدات والتقارير مباشرة من قاعدة البيانات المعزولة.',
+                  'Manage subscribers, invoices, module flags, analytics, and backups directly in Firestore.',
+                  'Aboneleri, faturaları, modülleri, raporları ve yedekleri doğrudan izole veritabanında yönetin.'
+                )}
               </p>
             </div>
 
@@ -4662,9 +4735,81 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
               </p>
             </div>
             <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-mono text-slate-700 dark:text-slate-300" dir="ltr">
-              CNAME → links.linkinpro.me
+              CNAME → linko.alaareklam.com
             </div>
           </div>
+
+          {domainRequests.length > 0 && (
+            <div className="space-y-2.5 pb-4 border-b border-slate-100 dark:border-slate-800">
+              <h4 className="text-xs font-black text-slate-800 dark:text-slate-200">
+                {isAr ? 'طلبات ربط النطاق الواردة من المشتركين' : 'Incoming Subscriber Domain Requests'}
+              </h4>
+              <div className="space-y-2">
+                {domainRequests.map((dr) => (
+                  <div
+                    key={dr.id}
+                    className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-slate-900 dark:text-white" dir="ltr">
+                          {dr.domain}
+                        </span>
+                        <span className="font-mono font-bold text-amber-700 dark:text-amber-400">
+                          @{dr.slug}
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-400">· {dr.ownerEmail}</span>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                          dr.requestStatus === 'approved'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                            : dr.requestStatus === 'rejected'
+                              ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                              : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                        }`}
+                      >
+                        {dr.requestStatus}
+                      </span>
+                    </div>
+                    {dr.requestStatus === 'pending' ? (
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          type="text"
+                          value={domainReplyMap[dr.id] || ''}
+                          onChange={(e) =>
+                            setDomainReplyMap((prev) => ({ ...prev, [dr.id]: e.target.value }))
+                          }
+                          placeholder={isAr ? 'ملاحظة الرد للعميل (اختياري)' : 'Optional reply note'}
+                          className="flex-1 py-1.5 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:border-amber-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => void handleProcessDomainRequest(dr, 'approved')}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          {isAr ? 'موافقة وتفعيل الربط' : 'Approve & Bind'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => void handleProcessDomainRequest(dr, 'rejected')}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          {isAr ? 'رفض' : 'Reject'}
+                        </button>
+                      </div>
+                    ) : (
+                      dr.adminReply && (
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300">{dr.adminReply}</p>
+                      )
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {tenants.length === 0 ? (
             <p className="text-xs text-slate-500 py-8 text-center">
@@ -6513,7 +6658,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
 
       {/* CREATE / EDIT TENANT MODAL */}
       {showTenantModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 dark:border-slate-700 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="font-black text-sm">
@@ -6527,6 +6672,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
               </h3>
               <button
                 type="button"
+                aria-label={pickLang(lang, 'إغلاق', 'Close', 'Kapat')}
                 onClick={() => setShowTenantModal(false)}
                 className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
               >
@@ -6794,7 +6940,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
 
       {/* DELETE CONFIRMATION MODAL */}
       {deletingTenant && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl max-w-sm w-full p-6 space-y-4 border border-slate-200 dark:border-slate-700 shadow-2xl">
             <h3 className="font-black text-sm text-rose-700 dark:text-rose-400">
               {isAr ? 'تأكيد حذف المشترك' : 'Confirm Tenant Deletion'}
@@ -6806,6 +6952,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
             </p>
             <div className="flex gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => void handleConfirmDelete()}
                 disabled={isMutating}
                 className="flex-1 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
@@ -6813,10 +6960,12 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
                 {isAr ? 'نعم، احذف نهائياً' : 'Delete Permanently'}
               </button>
               <button
+                type="button"
+                data-modal-close="true"
                 onClick={() => setDeletingTenant(null)}
                 className="py-2.5 px-4 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer"
               >
-                {isAr ? 'إلغاء' : 'Cancel'}
+                {pickLang(lang, 'إلغاء', 'Cancel', 'İptal')}
               </button>
             </div>
           </div>
@@ -6835,7 +6984,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
           { days: 3650, label: isAr ? 'مدى الحياة' : 'Lifetime' },
         ];
         return (
-          <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 border border-slate-200 dark:border-slate-700 shadow-2xl">
               <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
                 <div>
@@ -6851,6 +7000,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
                 </div>
                 <button
                   type="button"
+                  aria-label={pickLang(lang, 'إغلاق', 'Close', 'Kapat')}
                   onClick={() => setExtendingTenant(null)}
                   className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
@@ -7025,7 +7175,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
 
       {/* CREATE / EDIT NICHE TEMPLATE MODAL WITH LIVE PHONE PREVIEW */}
       {showTemplateModal && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl max-w-5xl w-full p-5 sm:p-6 border border-slate-200 dark:border-slate-700 shadow-2xl my-6 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3 mb-5">
               <h3 className="font-black text-base">
@@ -7039,6 +7189,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
               </h3>
               <button
                 type="button"
+                aria-label={pickLang(lang, 'إغلاق', 'Close', 'Kapat')}
                 onClick={() => setShowTemplateModal(false)}
                 className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
               >
@@ -7299,7 +7450,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
                               id: `lnk_${Date.now().toString(36)}`,
                               platformKey: 'custom',
                               title: isAr ? 'رابط جديد' : 'New Link',
-                              url: 'https://linkinpro.me',
+                              url: 'https://linko.alaareklam.com',
                               iconName: 'Link',
                               color: p.accentColor || '#d97706',
                               clicks: 0,
@@ -7436,7 +7587,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
 
       {/* DELETE TEMPLATE CONFIRMATION MODAL */}
       {deletingTemplate && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl max-w-sm w-full p-6 space-y-4 border border-slate-200 dark:border-slate-700 shadow-2xl">
             <h3 className="font-black text-sm text-rose-700 dark:text-rose-400">
               {isAr ? 'تأكيد حذف القالب من Firestore' : 'Confirm Template Deletion'}
@@ -7448,6 +7599,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
             </p>
             <div className="flex gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => void handleConfirmDeleteTemplate()}
                 disabled={isMutating}
                 className="flex-1 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
@@ -7455,10 +7607,12 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
                 {isAr ? 'نعم، احذف السجل' : 'Delete Record'}
               </button>
               <button
+                type="button"
+                data-modal-close="true"
                 onClick={() => setDeletingTemplate(null)}
                 className="py-2.5 px-4 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer"
               >
-                {isAr ? 'إلغاء' : 'Cancel'}
+                {pickLang(lang, 'إلغاء', 'Cancel', 'İptal')}
               </button>
             </div>
           </div>
@@ -7467,7 +7621,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
 
       {/* CREATE INVOICE MODAL */}
       {showInvoiceModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 dark:border-slate-700 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="font-black text-sm flex items-center gap-2">
@@ -7476,6 +7630,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
               </h3>
               <button
                 type="button"
+                aria-label={pickLang(lang, 'إغلاق', 'Close', 'Kapat')}
                 onClick={() => setShowInvoiceModal(false)}
                 className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
               >
@@ -7665,10 +7820,11 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
 
       {/* NFC CARD QR MODAL */}
       {qrModalCard && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl max-w-sm w-full p-6 space-y-4 border border-slate-200 dark:border-slate-700 shadow-2xl text-center relative">
             <button
               type="button"
+              aria-label={pickLang(lang, 'إغلاق', 'Close', 'Kapat')}
               onClick={() => setQrModalCard(null)}
               className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer absolute top-4 end-4"
             >
@@ -7710,10 +7866,11 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
 
       {/* USE TEMPLATE FOR CLIENT MODAL */}
       {usingClientTemplate && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 dark:border-slate-700 shadow-2xl relative">
             <button
               type="button"
+              aria-label={pickLang(lang, 'إغلاق', 'Close', 'Kapat')}
               onClick={() => setUsingClientTemplate(null)}
               className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 cursor-pointer absolute top-4 end-4"
             >
@@ -7818,7 +7975,7 @@ export const SuperAdmin: React.FC<SuperAdminProps> = ({
         {/* Minimal Hairline Footer */}
         <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
           <span className="font-bold">
-            Linko pro • {isAr ? 'لوحة الماستر العليا — علاء ريكلام' : 'Master Admin Workspace — Alaa Reklam'}
+            Linko Pro • {isAr ? 'لوحة الماستر العليا — علاء ريكلام' : 'Master Admin Workspace — Alaa Reklam'}
           </span>
           <span className="font-mono" dir="ltr">
             Linko Pro • {user?.email || MASTER_ADMIN_EMAIL}

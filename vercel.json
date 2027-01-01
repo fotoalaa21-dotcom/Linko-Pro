@@ -19,15 +19,6 @@
       ]
     },
     {
-      "source": "/assets/aistudio/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=604800, stale-while-revalidate=86400"
-        }
-      ]
-    },
-    {
       "source": "/(.*).html",
       "headers": [
         {
@@ -59,7 +50,7 @@
       "destination": "/public-view/index.html"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!api/|healthz$).*)",
       "destination": "/index.html"
     }
   ]

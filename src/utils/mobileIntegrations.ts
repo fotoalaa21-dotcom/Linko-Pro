@@ -310,7 +310,7 @@ export function getPublicProfileUrl(slug: string): string {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://linkinpro.me';
+      : 'https://linko.alaareklam.com';
   if (!safeSlug) return `${origin}/public-view/`;
   return `${origin}/@${encodeURIComponent(safeSlug)}`;
 }
@@ -323,7 +323,7 @@ export function getCardTapUrl(cardId: string): string {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://linkinpro.me';
+      : 'https://linko.alaareklam.com';
   return `${origin}/c/${encodeURIComponent(cleanId)}`;
 }
 
@@ -336,7 +336,7 @@ export function getNfcTapUrl(slug: string, nfcMode: NfcTapMode = 'bio_page'): st
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://linkinpro.me';
+      : 'https://linko.alaareklam.com';
   const base = `${origin}/@${encodeURIComponent(safeSlug || 'demo')}?src=nfc`;
   if (nfcMode === 'direct_vcard') return `${base}&action=vcard`;
   if (nfcMode === 'direct_whatsapp') return `${base}&action=whatsapp`;
@@ -813,7 +813,7 @@ export async function generateNfcCardPrintPng(options: {
   // Display Name
   ctx.fillStyle = p.text;
   ctx.font = '800 50px system-ui, -apple-system, sans-serif';
-  ctx.fillText((options.displayName || 'Linko pro User').slice(0, 26), 64, 210);
+  ctx.fillText((options.displayName || 'Linko Pro User').slice(0, 26), 64, 210);
 
   // Tagline
   ctx.fillStyle = p.sub;
@@ -823,12 +823,12 @@ export async function generateNfcCardPrintPng(options: {
   // Slug pill text
   ctx.fillStyle = p.text;
   ctx.font = '600 24px monospace';
-  ctx.fillText(`linkinpro.me/@${options.slug}`, 64, 340);
+  ctx.fillText(`linko.alaareklam.com/@${options.slug}`, 64, 340);
 
   // Company Branding Footer on Print Card
   ctx.fillStyle = p.sub;
   ctx.font = '700 20px system-ui, -apple-system, sans-serif';
-  ctx.fillText(options.companyFooter || 'ALAA REKLAM · LINKIN PRO SMART NFC', 64, height - 56);
+  ctx.fillText(options.companyFooter || 'ALAA REKLAM · LINKO PRO SMART NFC', 64, height - 56);
 
   // Embedded fallback QR Code bottom-right
   const qrDataUrl = await generateQrCodeDataUrl(options.nfcUrl, p.qrDark, p.qrLight, 240);
@@ -859,7 +859,7 @@ export function getAffiliateRefUrl(slug: string): string {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://linkinpro.me';
+      : 'https://linko.alaareklam.com';
   return `${origin}/?ref=${encodeURIComponent(safeSlug)}`;
 }
 
@@ -918,7 +918,7 @@ export function getPublicVCardUrl(slug: string): string {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://linkinpro.me';
+      : 'https://linko.alaareklam.com';
   if (!safeSlug) return '';
   return `${origin}/api/public/vcard/${encodeURIComponent(safeSlug)}`;
 }

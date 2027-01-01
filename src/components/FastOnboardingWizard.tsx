@@ -512,7 +512,11 @@ export const FastOnboardingWizard: React.FC<FastOnboardingWizardProps> = ({
   const ArrowNextIcon = isAr ? ArrowLeft : ArrowRight;
 
   return (
-    <div className="fixed inset-0 z-[100] bg-[#141414] text-white flex flex-col overflow-hidden">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[100] bg-[#141414] text-white flex flex-col overflow-hidden"
+    >
       {/* Subtle Ambient Background Texture */}
       <div
         className="pointer-events-none fixed inset-0 opacity-30"
@@ -538,7 +542,7 @@ export const FastOnboardingWizard: React.FC<FastOnboardingWizardProps> = ({
               <span className="w-7 h-7 rounded-xl bg-gradient-to-tr from-pink-500 to-amber-500 flex items-center justify-center text-white">
                 <Sparkles className="w-3.5 h-3.5" />
               </span>
-              <span>Alaa Reklam · Linko pro</span>
+              <span>Alaa Reklam · Linko Pro</span>
             </div>
           )}
         </div>
@@ -604,7 +608,7 @@ export const FastOnboardingWizard: React.FC<FastOnboardingWizardProps> = ({
               className="relative flex items-center bg-white/5 border border-white/25 focus-within:border-white rounded-full px-5 py-2.5 transition"
             >
               <span className="text-base sm:text-lg font-bold text-white shrink-0 select-none" dir="ltr">
-                linkinpro.me/
+                linko.alaareklam.com/@
               </span>
               <input
                 type="text"
@@ -1053,7 +1057,7 @@ export const FastOnboardingWizard: React.FC<FastOnboardingWizardProps> = ({
 
               <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-white/10 border border-white/15">
                 <span className="text-xs font-mono font-bold text-white/90 truncate" dir="ltr">
-                  linkinpro.me/@{draftForPreview.slug}
+                  linko.alaareklam.com/@{draftForPreview.slug}
                 </span>
                 <button
                   type="button"

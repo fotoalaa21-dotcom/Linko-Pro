@@ -317,7 +317,7 @@ interface TemplatePreviewModalProps {
   onPrimaryAction: (tpl: IndustryActivityTemplate) => void;
 }
 
-const TemplatePreviewModal: React.FC<TemplatePreviewModalProps> = ({
+export const TemplatePreviewModal: React.FC<TemplatePreviewModalProps> = ({
   template,
   allTemplates,
   lang,
@@ -331,7 +331,7 @@ const TemplatePreviewModal: React.FC<TemplatePreviewModalProps> = ({
   const spec = resolveTemplateSpecialty(template);
   const directUrl = `/site/${encodeURIComponent(template.id)}`;
   const absolutePreviewUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}${directUrl}` : `https://linkinpro.me${directUrl}`;
+    typeof window !== 'undefined' ? `${window.location.origin}${directUrl}` : `https://linko.alaareklam.com${directUrl}`;
   const matchedTheme = THEMES_LIST.find((t) => t.id === template.themeId) || THEMES_LIST[0];
   const cardBg = template.meta?.bgCustom || matchedTheme.background;
   const cardAccent = template.accentColor || matchedTheme.accentColor || '#f59e0b';
@@ -661,7 +661,7 @@ export const MasterTemplatesGallery: React.FC<MasterTemplatesGalleryProps> = ({
   const searchQuery = controlledSearch !== undefined ? controlledSearch : internalSearchQuery;
   const setSearchQuery = onSearchQueryChange ?? setInternalSearchQuery;
 
-  const siteBrandName = platformSettings.siteName || 'Linko pro';
+  const siteBrandName = platformSettings.siteName || 'Linko Pro';
   const customDesignWhatsAppUrl = useMemo(() => {
     const msg = isAr
       ? `مرحباً فريق ${siteBrandName}، أرغب بطلب تصميم صفحة روابط مخصصة لنشاطي التجاري.`

@@ -137,8 +137,8 @@ const BrandMark: React.FC<{
   brandIconUrl?: string;
   compact?: boolean;
 }> = ({ siteName, brandLogoUrl, brandIconUrl, compact = false }) => {
-  const displayName = formatBrandDisplayName(siteName || 'Linko pro');
-  const wordmark = splitBrandWordmark(siteName || 'Linko pro');
+  const displayName = formatBrandDisplayName(siteName || 'Linko Pro');
+  const wordmark = splitBrandWordmark(siteName || 'Linko Pro');
   const iconSrc = brandIconUrl || brandLogoUrl;
   return (
     <div className="inline-flex items-center gap-2.5">
@@ -264,7 +264,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
   isModal = false,
   onClose,
   onAuthenticated,
-  siteName = 'Linko pro',
+  siteName = 'Linko Pro',
   brandLogoUrl,
   brandIconUrl,
 }) => {
@@ -312,7 +312,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
     };
   }, []);
 
-  const resolvedBrandName = formatBrandDisplayName(siteName || 'Linko pro');
+  const resolvedBrandName = formatBrandDisplayName(siteName || 'Linko Pro');
 
   useEffect(() => {
     if (!requireMasterAdmin) {
@@ -639,7 +639,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
           </button>
 
           <button
-            onClick={() => void logout()}
+            onClick={() => void logout(null)}
             className="w-full min-h-[40px] py-2 rounded-xl text-rose-700 hover:bg-rose-50 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -675,7 +675,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
         </div>
         <div className="flex flex-col gap-2.5 pt-2">
           <button
-            onClick={() => void logout()}
+            onClick={() => void logout(null)}
             className="w-full min-h-[44px] py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer flex items-center justify-center gap-2 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
           >
             <LogOut className="w-4 h-4" />
@@ -792,7 +792,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
                   href="/"
                   className="px-2.5 py-1.5 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 text-white text-xs font-bold flex items-center gap-1"
                 >
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
                   <span>{pickLang(lang, 'الرئيسية', 'Home', 'Ana Sayfa')}</span>
                 </a>
               )}
@@ -882,7 +882,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
                 href="/"
                 className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition"
               >
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
                 <span>{pickLang(lang, 'الرئيسية', 'Home', 'Ana Sayfa')}</span>
               </a>
             )}

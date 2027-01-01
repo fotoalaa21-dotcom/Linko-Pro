@@ -45,7 +45,7 @@ interface FirebaseAuthContextValue {
   sendResetEmail: (email: string) => Promise<AuthActionResult>;
   changePassword: (currentPass: string, newPass: string) => Promise<AuthActionResult>;
   reloadUser: () => Promise<boolean>;
-  logout: () => Promise<void>;
+  logout: (redirectTo?: string | null) => Promise<void>;
 }
 
 const FirebaseAuthContext = createContext<FirebaseAuthContextValue | null>(null);
@@ -301,7 +301,7 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return Boolean(auth.currentUser.emailVerified);
   }, []);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (redirectTo: string | null = '/') => {
     try {
       await signOut(auth);
     } catch {
@@ -309,12 +309,36 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
     setUser(null);
     try {
-      window.localStorage.removeItem('linkinpro_auth_cache');
+      const exactKeysToRemove = [
+        'linkinpro_passkey_account_v1',
+        'linkin_preselected_template',
+      ];
+      for (const key of exactKeysToRemove) {
+        window.localStorage.removeItem(key);
+      }
+      const keyPrefixesToRemove = [
+        'linkin_tax_invoice_v1_',
+        'linkin_page_settings_v1_',
+        'linkin_review_prompt_v1_',
+        'linkinpro_master_',
+      ];
+      const keysToDelete: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (k && keyPrefixesToRemove.some((prefix) => k.startsWith(prefix))) {
+          keysToDelete.push(k);
+        }
+      }
+      for (const k of keysToDelete) {
+        window.localStorage.removeItem(k);
+      }
       window.sessionStorage.clear();
     } catch {
       // ignore storage errors
     }
-    window.location.href = '/';
+    if (redirectTo !== null) {
+      window.location.href = redirectTo;
+    }
   }, []);
 
   const value: FirebaseAuthContextValue = {

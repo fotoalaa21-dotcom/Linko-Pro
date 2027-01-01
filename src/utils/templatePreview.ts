@@ -337,7 +337,7 @@ export function buildTenantProfileFromTemplate(template: IndustryActivityTemplat
       ...INITIAL_TENANT_PROFILE.contactInfo,
       company: template.sampleName || template.titleAr,
       jobTitle: template.sampleTagline || template.titleEn,
-      website: `https://linkinpro.me/site/${slug}`,
+      website: `https://linko.alaareklam.com/site/${slug}`,
     },
     totalViews: 1240,
     totalClicks: 480,

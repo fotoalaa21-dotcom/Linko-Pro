@@ -13,15 +13,18 @@ import {
 import { sanitizeHref, sanitizeMediaUrl } from '../utils/urlSecurity';
 import { AppLang, pickLang } from '../utils/i18n';
 import {
+  submitPublicContentReport,
   submitPublicInquiry,
   InquiryType,
 } from '../firebase/saasService';
+import { ErrorBoundary } from './ErrorBoundary';
 import {
   Phone,
   Share2,
   CheckCircle2,
   X,
   ArrowUpRight,
+  ArrowLeft,
   Nfc,
   Sparkles,
   MessageSquarePlus,
@@ -85,6 +88,8 @@ export const PublicProfile: React.FC<PublicProfileProps> = ({
   const [showReportModal, setShowReportModal] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [reportReason, setReportReason] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [reportError, setReportError] = useState('');
   const [reportSent, setReportSent] = useState(false);
 
   // Customer Interactive Inquiry / Order / Review state
@@ -341,16 +346,17 @@ export const PublicProfile: React.FC<PublicProfileProps> = ({
         </div>
       )}
 
-      {/* Floating Return to Dashboard Control (Optional) */}
+      {/* Floating Return to Dashboard Control (Optional — positioned end-4 so it never overlaps PWA Install) */}
       {showBackButton && onBackToDashboard && (
-        <div className="fixed bottom-4 start-4 z-50">
+        <div className={`fixed bottom-4 z-50 ${enablePwaInstall ? 'end-4' : 'start-4'}`}>
           <button
+            type="button"
             onClick={onBackToDashboard}
             className="bg-slate-900/80 hover:bg-slate-950 backdrop-blur-md text-white text-[11px] font-bold px-3 py-1.5 rounded-full shadow-lg border border-white/20 flex items-center gap-1.5 transition cursor-pointer active:scale-95"
-            title={isAr ? 'العودة إلى لوحة التحكم' : 'Return to Dashboard'}
+            title={pickLang(lang, 'العودة إلى لوحة التحكم', 'Return to Dashboard', 'Panele Dön')}
           >
-            <span>&larr;</span>
-            <span>{isAr ? 'لوحة التحكم' : 'Dashboard'}</span>
+            <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+            <span>{pickLang(lang, 'لوحة التحكم', 'Dashboard', 'Panel')}</span>
           </button>
         </div>
       )}
@@ -521,17 +527,19 @@ export const PublicProfile: React.FC<PublicProfileProps> = ({
 
           {/* Niche-Specific Visual Blocks (Lazy-loaded so core bio paints instantly) */}
           {enableNicheWidgets !== false && matchedTemplate && (
-            <Suspense fallback={null}>
-              <NicheBlocks
-                tenant={tenant}
-                template={matchedTemplate}
-                lang={lang}
-                cardBg={activeCardBg}
-                cardBorder={activeCardBorder}
-                textColor={activeTextColor}
-                accentColor={activeAccentColor}
-              />
-            </Suspense>
+            <ErrorBoundary>
+              <Suspense fallback={null}>
+                <NicheBlocks
+                  tenant={tenant}
+                  template={matchedTemplate}
+                  lang={lang}
+                  cardBg={activeCardBg}
+                  cardBorder={activeCardBorder}
+                  textColor={activeTextColor}
+                  accentColor={activeAccentColor}
+                />
+              </Suspense>
+            </ErrorBoundary>
           )}
 
           {/* Quick Contact & Action Buttons Matrix */}
@@ -941,7 +949,7 @@ export const PublicProfile: React.FC<PublicProfileProps> = ({
                     <Sparkles className="w-4 h-4" />
                   </span>
                   <div className="min-w-0 text-start">
-                    <span className="text-xs font-black block truncate">Alaa Reklam · Linko pro</span>
+                    <span className="text-xs font-black block truncate">Alaa Reklam · Linko Pro</span>
                     <span className="text-[10px] opacity-70 block truncate">
                       {pickLang(lang, 'أنشئ صفحتك الذكية أو اطلب بطاقة NFC', 'Create your Smart Bio & NFC Card', 'Akıllı Biyografi ve NFC Kartını Oluştur')}
                     </span>
@@ -990,6 +998,8 @@ export const PublicProfile: React.FC<PublicProfileProps> = ({
 
         return (
           <div
+            role="dialog"
+            aria-modal="true"
             className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
             onClick={() => setShowShareModal(false)}
           >
@@ -1038,15 +1048,17 @@ export const PublicProfile: React.FC<PublicProfileProps> = ({
                 </h3>
               </div>
 
-              <Suspense fallback={<div className="py-8 text-center text-xs font-bold text-slate-400">{isAr ? 'جارٍ التحميل...' : 'Loading...'}</div>}>
-                <SmartShareSection
-                  shareUrl={shareUrl}
-                  displayName={tenant.displayName}
-                  description={tenant.tagline || tenant.bio}
-                  qrUrl={qrUrl}
-                  lang={lang}
-                />
-              </Suspense>
+              <ErrorBoundary>
+                <Suspense fallback={<div className="py-8 text-center text-xs font-bold text-slate-400">{isAr ? 'جارٍ التحميل...' : 'Loading...'}</div>}>
+                  <SmartShareSection
+                    shareUrl={shareUrl}
+                    displayName={tenant.displayName}
+                    description={tenant.tagline || tenant.bio}
+                    qrUrl={qrUrl}
+                    lang={lang}
+                  />
+                </Suspense>
+              </ErrorBoundary>
 
               {/* Viral Growth Signup CTA Footer */}
               <div className="pt-3 border-t border-slate-100 space-y-2.5">
@@ -1078,6 +1090,8 @@ export const PublicProfile: React.FC<PublicProfileProps> = ({
       {/* Report Page Modal */}
       {showReportModal && (
         <div
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setShowReportModal(false)}
         >
@@ -1089,51 +1103,91 @@ export const PublicProfile: React.FC<PublicProfileProps> = ({
               type="button"
               onClick={() => setShowReportModal(false)}
               className="absolute top-4 end-4 p-1.5 rounded-full bg-slate-100 text-slate-500 cursor-pointer"
-              aria-label={isAr ? 'إغلاق' : 'Close'}
+              aria-label={pickLang(lang, 'إغلاق', 'Close', 'Kapat')}
             >
               <X className="w-4 h-4" />
             </button>
             <h3 className="font-black text-base">
-              {isAr ? 'الإبلاغ عن هذه الصفحة' : 'Report This Page'}
+              {pickLang(lang, 'الإبلاغ عن هذه الصفحة', 'Report This Page', 'Bu Sayfayı Bildir')}
             </h3>
             {reportSent ? (
               <div className="py-4 text-center space-y-2 text-emerald-700 font-bold text-xs">
                 <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-500" />
                 <p>
-                  {isAr
-                    ? 'تم استلام البلاغ وسيتم مراجعته من فريق الإشراف.'
-                    : 'Report received. Our moderation team will review it.'}
+                  {pickLang(
+                    lang,
+                    'تم استلام البلاغ وحفظه للمراجعة من فريق الإشراف.',
+                    'Report received and saved for our moderation team.',
+                    'Bildirim alındı ve inceleme ekibimize kaydedildi.'
+                  )}
                 </p>
               </div>
             ) : (
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  setReportSent(true);
+                  if (!reportReason || reportSubmitting) return;
+                  setReportError('');
+                  setReportSubmitting(true);
+                  try {
+                    const safeReason =
+                      reportReason === 'impersonation' || reportReason === 'inappropriate'
+                        ? reportReason
+                        : 'spam';
+                    await submitPublicContentReport({
+                      slug: tenant.slug,
+                      reason: safeReason,
+                      details: `Reported via public bio page (@${tenant.slug})`,
+                    });
+                    setReportSent(true);
+                  } catch {
+                    setReportError(
+                      pickLang(
+                        lang,
+                        'تعذّر إرسال البلاغ حالياً. يرجى المحاولة لاحقاً.',
+                        'Unable to submit report right now. Please try again later.',
+                        'Bildirim şu anda gönderilemedi. Lütfen daha sonra tekrar deneyin.'
+                      )
+                    );
+                  } finally {
+                    setReportSubmitting(false);
+                  }
                 }}
                 className="space-y-3"
               >
                 <p className="text-xs text-slate-600">
-                  {isAr
-                    ? 'إذا لاحظت محتوى مخالفاً أو احتيالياً في هذه الصفحة، يرجى إخبارنا بالسبب:'
-                    : 'Let us know why this page violates platform guidelines:'}
+                  {pickLang(
+                    lang,
+                    'إذا لاحظت محتوى مخالفاً أو احتيالياً في هذه الصفحة، يرجى إخبارنا بالسبب:',
+                    'Let us know why this page violates platform guidelines:',
+                    'Bu sayfanın neden kurallara aykırı olduğunu belirtin:'
+                  )}
                 </p>
                 <select
                   required
                   value={reportReason}
-                  onChange={(e) => setReportReason(e.target.value)}
-                  className="w-full py-2.5 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold"
+                  onChange={(e) => {
+                    setReportReason(e.target.value);
+                    setReportError('');
+                  }}
+                  className="w-full py-2.5 px-3 pe-8 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold"
                 >
-                  <option value="">{isAr ? '-- اختر السبب --' : '-- Select reason --'}</option>
-                  <option value="spam">{isAr ? 'محتوى مزعج أو احتيالي' : 'Spam or scam'}</option>
-                  <option value="impersonation">{isAr ? 'انتحال شخصية أو علامة تجارية' : 'Impersonation'}</option>
-                  <option value="inappropriate">{isAr ? 'محتوى غير لائق' : 'Inappropriate content'}</option>
+                  <option value="">{pickLang(lang, '-- اختر السبب --', '-- Select reason --', '-- Sebep seçin --')}</option>
+                  <option value="spam">{pickLang(lang, 'محتوى مزعج أو احتيالي', 'Spam or scam', 'Spam veya dolandırıcılık')}</option>
+                  <option value="impersonation">{pickLang(lang, 'انتحال شخصية أو علامة تجارية', 'Impersonation', 'Kimliğe bürünme')}</option>
+                  <option value="inappropriate">{pickLang(lang, 'محتوى غير لائق', 'Inappropriate content', 'Uygunsuz içerik')}</option>
                 </select>
+                {reportError && (
+                  <p className="text-[11px] font-bold text-rose-600">{reportError}</p>
+                )}
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer transition"
+                  disabled={reportSubmitting}
+                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer transition"
                 >
-                  {isAr ? 'إرسال البلاغ' : 'Submit Report'}
+                  {reportSubmitting
+                    ? pickLang(lang, 'جاري الإرسال...', 'Sending...', 'Gönderiliyor...')
+                    : pickLang(lang, 'إرسال البلاغ', 'Submit Report', 'Bildirimi Gönder')}
                 </button>
               </form>
             )}
@@ -1144,6 +1198,8 @@ export const PublicProfile: React.FC<PublicProfileProps> = ({
       {/* Privacy Policy Modal */}
       {showPrivacyModal && (
         <div
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setShowPrivacyModal(false)}
         >

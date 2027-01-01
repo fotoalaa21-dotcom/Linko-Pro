@@ -19,6 +19,8 @@ import { sanitizeSlug } from '../src/utils/urlSecurity';
 import { AppLang, InterfaceLangCode, detectInitialLanguage, persistLanguage } from '../src/utils/i18n';
 import { readPersistedPageSettings } from '../src/utils/pageSettingsStorage';
 import { applyBrandFavicon } from '../src/utils/mainSiteSync';
+import { useDocumentLanguageSync } from '../src/utils/useAppShell';
+import { ErrorBoundary } from '../src/components/ErrorBoundary';
 import { LangSwitcher } from '../src/components/LangSwitcher';
 import { PauseCircle, SearchX, ArrowRight, RefreshCw, WifiOff, Loader2 } from 'lucide-react';
 
@@ -114,16 +116,13 @@ export default function PublicViewApp() {
   const [errorCode, setErrorCode] = useState<string>('');
   const [retryKey, setRetryKey] = useState<number>(0);
 
-  useEffect(() => {
-    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-    document.documentElement.lang = lang;
-  }, [lang]);
+  useDocumentLanguageSync(lang);
 
   useEffect(() => {
     if (loadState !== 'ok' || !tenantProfile) return;
-    const displayName = (tenantProfile.displayName || tenantProfile.slug || 'Link Pro').trim();
+    const displayName = (tenantProfile.displayName || tenantProfile.slug || 'Linko Pro').trim();
     const description = (tenantProfile.tagline || tenantProfile.bio || `${displayName} — Smart Bio & NFC Contact Card`).trim().slice(0, 220);
-    document.title = `${displayName} | Link Pro`;
+    document.title = `${displayName} | Linko Pro`;
     const metaDesc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     if (metaDesc) metaDesc.setAttribute('content', description);
   }, [loadState, tenantProfile]);
@@ -279,19 +278,25 @@ export default function PublicViewApp() {
     setSlugParam(clean);
   };
 
-  const pageLangSettings =
+  const cachedPageSettings =
     loadState === 'ok' && tenantProfile
       ? readPersistedPageSettings(tenantProfile.slug)
       : {};
+  const effectiveShowSwitcher =
+    tenantProfile?.showPublicLangSwitcher ?? cachedPageSettings.showPublicLangSwitcher;
+  const effectiveAdditionalLangs =
+    tenantProfile?.publicAdditionalLangs ?? cachedPageSettings.publicAdditionalLangs;
+  const effectiveDefaultLang =
+    tenantProfile?.publicDefaultLang ?? cachedPageSettings.publicDefaultLang ?? 'ar';
   const publicAllowedLangs: InterfaceLangCode[] | undefined =
     loadState === 'ok' && tenantProfile
-      ? pageLangSettings.showPublicLangSwitcher &&
-        Array.isArray(pageLangSettings.publicAdditionalLangs) &&
-        pageLangSettings.publicAdditionalLangs.length > 0
+      ? effectiveShowSwitcher &&
+        Array.isArray(effectiveAdditionalLangs) &&
+        effectiveAdditionalLangs.length > 0
         ? Array.from(
             new Set<InterfaceLangCode>([
-              pageLangSettings.publicDefaultLang || 'ar',
-              ...pageLangSettings.publicAdditionalLangs,
+              effectiveDefaultLang,
+              ...effectiveAdditionalLangs,
             ])
           )
         : []
@@ -354,18 +359,20 @@ export default function PublicViewApp() {
         )}
 
         {loadState === 'ok' && tenantProfile && (
-          <PublicProfile
-            tenant={tenantProfile}
-            lang={lang}
-            showBackButton={false}
-            enableServicesGlobal={enableServicesGlobal}
-            enableCustomerInquiry={true}
-            nfcSource={nfcSource}
-            nfcAction={nfcAction}
-            onLinkClick={(linkId) => void trackPublicLinkClick(tenantProfile.slug, linkId)}
-            onVCardDownload={() => void trackPublicVCardDownload(tenantProfile.slug)}
-            onNfcTap={() => void trackPublicNfcTap(tenantProfile.slug)}
-          />
+          <ErrorBoundary>
+            <PublicProfile
+              tenant={tenantProfile}
+              lang={lang}
+              showBackButton={false}
+              enableServicesGlobal={enableServicesGlobal}
+              enableCustomerInquiry={true}
+              nfcSource={nfcSource}
+              nfcAction={nfcAction}
+              onLinkClick={(linkId) => void trackPublicLinkClick(tenantProfile.slug, linkId)}
+              onVCardDownload={() => void trackPublicVCardDownload(tenantProfile.slug)}
+              onNfcTap={() => void trackPublicNfcTap(tenantProfile.slug)}
+            />
+          </ErrorBoundary>
         )}
 
         {loadState === 'paused' && (
@@ -464,7 +471,7 @@ export default function PublicViewApp() {
                     className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold transition cursor-pointer flex items-center gap-1"
                   >
                     <span>{isAr ? 'عرض' : 'Open'}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
                   </button>
                 </div>
                 {slugError && (

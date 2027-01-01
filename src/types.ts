@@ -219,6 +219,9 @@ export interface TenantProfile {
   showDesktopQr?: boolean;
   faviconUrl?: string;
   enablePwaInstall?: boolean;
+  publicDefaultLang?: 'ar' | 'en' | 'tr';
+  publicAdditionalLangs?: ('ar' | 'en' | 'tr')[];
+  showPublicLangSwitcher?: boolean;
   customDomain?: string;
   customDomainStatus?: 'none' | 'pending' | 'active';
   totalViews: number;

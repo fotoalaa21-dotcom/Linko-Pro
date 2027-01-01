@@ -29,6 +29,7 @@ export const CardActivationPortal: React.FC<CardActivationPortalProps> = ({
   const [existingTenant, setExistingTenant] = useState<TenantDoc | null>(null);
   const [hasCheckedTenant, setHasCheckedTenant] = useState(false);
   const [isActivating, setIsActivating] = useState(false);
+  const [activationCode, setActivationCode] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -59,19 +60,42 @@ export const CardActivationPortal: React.FC<CardActivationPortalProps> = ({
     };
   }, [authReady, user, isVerified]);
 
+  const mapActivationError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : '';
+    if (/activation code/i.test(raw)) {
+      return isAr
+        ? 'رمز التفعيل المطبوع على البطاقة غير صحيح أو مطلوب.'
+        : 'Invalid or missing card activation code.';
+    }
+    if (/already activated/i.test(raw)) {
+      return isAr
+        ? 'تم تفعيل هذه البطاقة وربطها مسبقاً.'
+        : 'This NFC card has already been activated.';
+    }
+    if (/subscription/i.test(raw)) {
+      return isAr
+        ? 'يجب أن يكون اشتراكك أو تجربتك نشطة لتفعيل البطاقة.'
+        : 'An active subscription or trial is required to activate this card.';
+    }
+    return isAr
+      ? 'تعذر تفعيل الكرت الآن. تأكد أن الكرت غير مفعّل مسبقاً وأن حسابك نشط ومفعّل.'
+      : 'Could not activate this card. Verify it is unclaimed and your subscription is active.';
+  };
+
   const handleLinkToExistingTenant = async () => {
     if (!user || !existingTenant) return;
     setErrorMsg('');
     setIsActivating(true);
     try {
-      await claimNfcCardForOwner(user, card.cardId, existingTenant.slug);
-      onActivated(existingTenant.slug);
-    } catch {
-      setErrorMsg(
-        isAr
-          ? 'تعذر تفعيل الكرت الآن. تأكد أن الكرت غير مفعّل مسبقاً وأن حسابك نشط.'
-          : 'Could not activate this card. Verify it is unclaimed and your account is verified.'
+      await claimNfcCardForOwner(
+        user,
+        card.cardId,
+        existingTenant.slug,
+        activationCode.trim() || undefined
       );
+      onActivated(existingTenant.slug);
+    } catch (err) {
+      setErrorMsg(mapActivationError(err));
     } finally {
       setIsActivating(false);
     }
@@ -190,12 +214,29 @@ export const CardActivationPortal: React.FC<CardActivationPortalProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => void logout()}
+                    onClick={() => void logout(null)}
                     className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>{isAr ? 'تبديل الحساب' : 'Switch Account'}</span>
                   </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700 block">
+                    {isAr
+                      ? 'رمز تفعيل البطاقة (اختياري — إذا كان مطبوعاً على الكرت)'
+                      : 'Card Activation Code (optional — if printed on card)'}
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={activationCode}
+                    onChange={(e) => setActivationCode(e.target.value)}
+                    placeholder="e.g. X7K9-24PQ"
+                    maxLength={64}
+                    className="w-full py-2.5 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-pink-500"
+                  />
                 </div>
 
                 <button
@@ -218,7 +259,7 @@ export const CardActivationPortal: React.FC<CardActivationPortalProps> = ({
                         ? `تفعيل الكرت وربطه بصفحة (@${existingTenant.slug}) الآن`
                         : `Activate & Link Card to @${existingTenant.slug}`}
                   </span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                 </button>
               </div>
             ) : (
@@ -231,7 +272,7 @@ export const CardActivationPortal: React.FC<CardActivationPortalProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => void logout()}
+                    onClick={() => void logout(null)}
                     className="text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
@@ -246,14 +287,15 @@ export const CardActivationPortal: React.FC<CardActivationPortalProps> = ({
                     setIsActivating(true);
                     setErrorMsg('');
                     try {
-                      await claimNfcCardForOwner(user, card.cardId, createdTenant.slug);
-                      onActivated(createdTenant.slug);
-                    } catch {
-                      setErrorMsg(
-                        isAr
-                          ? 'تم إنشاء صفحتك بنجاح، لكن تعذر ربط الكرت تلقائياً. أعد المحاولة من رابط الكرت.'
-                          : 'Your page was created, but auto-linking failed. Retry activation.'
+                      await claimNfcCardForOwner(
+                        user,
+                        card.cardId,
+                        createdTenant.slug,
+                        activationCode.trim() || undefined
                       );
+                      onActivated(createdTenant.slug);
+                    } catch (err) {
+                      setErrorMsg(mapActivationError(err));
                     } finally {
                       setIsActivating(false);
                     }
